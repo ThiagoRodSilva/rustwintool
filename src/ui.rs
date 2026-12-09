@@ -1,11 +1,16 @@
-use crate::services::{execute, comands, seq_execute};
+use crate::services::{execute, comands, seq_execute, shutdown_if_enabled};
 use crate::shell::SHELL;
 use std::io;
 
 pub fn ui_main() {
+    let mut shutdown_enabled = false;
+
     loop {
         execute("cls");
         println!("RustWinTool");
+        println!("----------------");
+
+        println!("0 - Desligar PC após comando: {}", if shutdown_enabled { "LIGADO" } else { "DESLIGADO" });
         println!("----------------");
 
         let mut n: u8 = 1;
@@ -26,13 +31,21 @@ pub fn ui_main() {
             .read_line(&mut r_user)
             .expect("Numero inválido");
 
+        let input = r_user.trim();
 
-        if r_user.trim() == "S" || r_user.trim() == "s" {
+        if input == "S" || input == "s" {
             println!("Saindo...");
             break;
         }
 
-        if r_user.trim() == "R" || r_user.trim() == "r" {
+        if input == "0" {
+            shutdown_enabled = !shutdown_enabled;
+            println!("Shutdown após comando: {}", if shutdown_enabled { "ATIVADO" } else { "DESATIVADO" });
+            execute("Start-Sleep -Seconds 1");
+            continue;
+        }
+
+        if input == "R" || input == "r" {
             println!("Executando comandos sequenciais...");
             seq_execute(
                 vec![
@@ -41,17 +54,26 @@ pub fn ui_main() {
                     ("Repair-WindowsImage -Online -RestoreHealth"),
                 ]
             );
+            shutdown_if_enabled(shutdown_enabled);
             continue;
         }
 
-        let n_input: u8 = r_user.trim().parse().expect("Numero inválido");
+        let n_input: u8 = match input.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                println!("Numero inválido, tente novamente.");
+                execute("Start-Sleep -Seconds 1");
+                continue;
+            }
+        };
 
         if n_input >= 1 && n_input <= n {
             println!("Executando comando: {}", SHELL[(n_input - 1) as usize].0);
             execute(SHELL[(n_input - 1) as usize].1);
-            
+            shutdown_if_enabled(shutdown_enabled);
         } else {
             println!("Numero inválido, tente novamente.");
+            execute("Start-Sleep -Seconds 1");
             continue;
         }
 

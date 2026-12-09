@@ -20,3 +20,9 @@ pub fn seq_execute(commands: Vec<&str>) {
         execute(command);
     }
 }
+
+pub fn shutdown_if_enabled(enabled: bool) {
+    if enabled {
+        execute("shutdown /s /t 0");
+    }
+}
