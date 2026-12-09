@@ -1,12 +1,50 @@
-use crate::services::{execute, comands, seq_execute, shutdown_if_enabled};
+use crate::services::{execute, comands, seq_execute, shutdown_if_enabled, CommandExecutor, RealExecutor};
 use crate::shell::SHELL;
 use std::io;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    Quit,
+    ToggleShutdown,
+    RunRepair,
+    RunCommand(u8),
+    Invalid,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ParseError {
+    EmptyInput,
+}
+
+pub fn parse_menu_input(input: &str, max_option: u8) -> Result<MenuAction, ParseError> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err(ParseError::EmptyInput);
+    }
+    
+    match input.to_uppercase().as_str() {
+        "S" => Ok(MenuAction::Quit),
+        "0" => Ok(MenuAction::ToggleShutdown),
+        "R" => Ok(MenuAction::RunRepair),
+        _ => {
+            match input.parse::<u8>() {
+                Ok(n) if n >= 1 && n <= max_option => Ok(MenuAction::RunCommand(n)),
+                _ => Ok(MenuAction::Invalid),
+            }
+        }
+    }
+}
+
 pub fn ui_main() {
+    let executor = RealExecutor;
+    ui_main_with_executor(&executor)
+}
+
+pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
     let mut shutdown_enabled = false;
 
     loop {
-        execute("cls");
+        let _ = execute(executor, "cls");
         println!("RustWinTool");
         println!("----------------");
 
@@ -14,7 +52,7 @@ pub fn ui_main() {
         println!("----------------");
 
         let mut n: u8 = 1;
-        for i in SHELL{
+        for i in SHELL {
             println!("{} - {}", n, i.0);
             n += 1;
         }
@@ -33,52 +71,43 @@ pub fn ui_main() {
 
         let input = r_user.trim();
 
-        if input == "S" || input == "s" {
-            println!("Saindo...");
-            break;
-        }
-
-        if input == "0" {
-            shutdown_enabled = !shutdown_enabled;
-            println!("Shutdown após comando: {}", if shutdown_enabled { "ATIVADO" } else { "DESATIVADO" });
-            execute("Start-Sleep -Seconds 1");
-            continue;
-        }
-
-        if input == "R" || input == "r" {
-            println!("Executando comandos sequenciais...");
-            seq_execute(
-                vec![
-                    ("sfc /scannow"),
-                    ("dism /online /cleanup-image /restorehealth"),
-                    ("Repair-WindowsImage -Online -RestoreHealth"),
-                ]
-            );
-            shutdown_if_enabled(shutdown_enabled);
-            continue;
-        }
-
-        let n_input: u8 = match input.parse() {
-            Ok(v) => v,
-            Err(_) => {
-                println!("Numero inválido, tente novamente.");
-                execute("Start-Sleep -Seconds 1");
+        match parse_menu_input(input, n) {
+            Ok(MenuAction::Quit) => {
+                println!("Saindo...");
+                break;
+            }
+            Ok(MenuAction::ToggleShutdown) => {
+                shutdown_enabled = !shutdown_enabled;
+                println!("Shutdown após comando: {}", if shutdown_enabled { "ATIVADO" } else { "DESATIVADO" });
+                let _ = execute(executor, "Start-Sleep -Seconds 1");
                 continue;
             }
-        };
-
-        if n_input >= 1 && n_input <= n {
-            println!("Executando comando: {}", SHELL[(n_input - 1) as usize].0);
-            execute(SHELL[(n_input - 1) as usize].1);
-            shutdown_if_enabled(shutdown_enabled);
-        } else {
-            println!("Numero inválido, tente novamente.");
-            execute("Start-Sleep -Seconds 1");
-            continue;
+            Ok(MenuAction::RunRepair) => {
+                println!("Executando comandos sequenciais...");
+                let _ = seq_execute(
+                    executor,
+                    vec![
+                        "sfc /scannow",
+                        "dism /online /cleanup-image /restorehealth",
+                        "Repair-WindowsImage -Online -RestoreHealth",
+                    ]
+                );
+                let _ = shutdown_if_enabled(executor, shutdown_enabled);
+                continue;
+            }
+            Ok(MenuAction::RunCommand(cmd_num)) => {
+                println!("Executando comando: {}", SHELL[(cmd_num - 1) as usize].0);
+                let _ = execute(executor, SHELL[(cmd_num - 1) as usize].1);
+                let _ = shutdown_if_enabled(executor, shutdown_enabled);
+            }
+            Ok(MenuAction::Invalid) | Err(_) => {
+                println!("Numero inválido, tente novamente.");
+                let _ = execute(executor, "Start-Sleep -Seconds 1");
+                continue;
+            }
         }
 
-        execute("cls");
+        let _ = execute(executor, "cls");
         comands(SHELL.to_vec());
     }
-    
 }
