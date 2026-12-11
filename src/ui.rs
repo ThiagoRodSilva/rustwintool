@@ -7,6 +7,7 @@ pub enum MenuAction {
     Quit,
     ToggleShutdown,
     RunRepair,
+    RunDiagnostic,
     RunCommand(u8),
     Invalid,
 }
@@ -26,6 +27,7 @@ pub fn parse_menu_input(input: &str, max_option: u8) -> Result<MenuAction, Parse
         "S" => Ok(MenuAction::Quit),
         "0" => Ok(MenuAction::ToggleShutdown),
         "R" => Ok(MenuAction::RunRepair),
+        "A" => Ok(MenuAction::RunDiagnostic),
         _ => {
             match input.parse::<u8>() {
                 Ok(n) if n >= 1 && n <= max_option => Ok(MenuAction::RunCommand(n)),
@@ -61,6 +63,7 @@ pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
         println!("Execute esse comando em outro terminal para configurações mais avançadas: irm christitus.com/win | iex");
         println!("----------------");
         println!("Para usar os comandos de reparo do Windows, digite (R) e pressione Enter.");
+        println!("Para usar o Assistente de Diagnóstico e Reparo, digite (A) e pressione Enter.");
         println!("----------------");
         println!("Escolha um comando: ");
         let mut r_user = String::new();
@@ -93,6 +96,23 @@ pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
                     ]
                 );
                 let _ = shutdown_if_enabled(executor, shutdown_enabled);
+                println!("\nPressione Enter para continuar...");
+                let _ = std::io::stdin().read_line(&mut String::new());
+                continue;
+            }
+            Ok(MenuAction::RunDiagnostic) => {
+                println!("Iniciando Assistente de Diagnóstico e Reparo...");
+                println!("Executando diagnósticos básicos...");
+                let _ = seq_execute(
+                    executor,
+                    vec![
+                        "sfc /verifyonly",
+                        "dism /online /cleanup-image /checkhealth",
+                    ]
+                );
+                let _ = shutdown_if_enabled(executor, shutdown_enabled);
+                println!("\nPressione Enter para continuar...");
+                let _ = std::io::stdin().read_line(&mut String::new());
                 continue;
             }
             Ok(MenuAction::RunCommand(cmd_num)) => {
