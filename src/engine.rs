@@ -4,8 +4,8 @@ use crate::repairs::{Repair, RepairError, RepairOutcome, RepairStatus};
 use crate::services::{CommandExecutor, CommandRunner};
 
 pub struct DiagnosticEngine {
-    checks: Vec<Box<dyn Check>>,
-    repairs: Vec<Box<dyn Repair>>,
+    pub checks: Vec<Box<dyn Check>>,
+    pub repairs: Vec<Box<dyn Repair>>,
 }
 
 impl DiagnosticEngine {

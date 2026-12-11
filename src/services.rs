@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+﻿use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::io::{BufRead, BufReader};
 use std::thread;
@@ -163,14 +163,14 @@ pub mod test_utils {
 
     pub struct MockRunner {
         pub calls: Mutex<Vec<String>>,
-        pub captured_results: Mutex<HashMap<String, CommandResult>>,
+        pub captured_results: Mutex<std::collections::HashMap<String, CommandResult>>,
     }
 
     impl MockRunner {
         pub fn new() -> Arc<Self> {
             Arc::new(MockRunner {
                 calls: Mutex::new(Vec::new()),
-                captured_results: Mutex::new(HashMap::new()),
+                captured_results: Mutex::new(std::collections::HashMap::new()),
             })
         }
 

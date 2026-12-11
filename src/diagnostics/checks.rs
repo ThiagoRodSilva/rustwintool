@@ -1,16 +1,17 @@
-use crate::diagnostics::*;
+﻿use crate::diagnostics::*;
 use crate::services::CommandRunner;
 use chrono::{DateTime, Utc};
 use regex::Regex;
+use serde::Deserialize;
 
 lazy_static::lazy_static! {
     static ref EVENT_LOG_REGEX: Regex = Regex::new(r"(?i)(critical|error)").unwrap();
     static ref SERVICE_STATUS_REGEX: Regex = Regex::new(r"(?i)(running|stopped|parado|em\s+execu)").unwrap();
-    static ref DISK_HEALTH_REGEX: Regex = Regex::new(r"(?i)(healthy|unhealthy|warning|saudável|com\s+problema)").unwrap();
-    // Match "is dirty" or "está sujo" but not "is not dirty" or "não está sujo"
-    static ref DIRTY_BIT_REGEX: Regex = Regex::new(r"(?i)(is\s+dirty|está\s+sujo)").unwrap();
+    static ref DISK_HEALTH_REGEX: Regex = Regex::new(r"(?i)(healthy|unhealthy|warning|saudavel|com\s+problema)").unwrap();
+    // Match "is dirty" or "esta sujo" but not "is not dirty" or "nao esta sujo"
+    static ref DIRTY_BIT_REGEX: Regex = Regex::new(r"(?i)(is\s+dirty|esta\s+sujo)").unwrap();
     // More specific regexes to avoid false positives on healthy output
-    static ref DISM_HEALTH_REGEX: Regex = Regex::new(r"(?i)(repairable|restaurável)").unwrap();
+    static ref DISM_HEALTH_REGEX: Regex = Regex::new(r"(?i)(repairable|restauravel)").unwrap();
     static ref SFC_REGEX: Regex = Regex::new(r"(?i)(corruption|corrupt|erros\s+encontrados)").unwrap();
     static ref NETWORK_ADAPTER_REGEX: Regex = Regex::new(r"(?i)(up|down|connected|disconnected|conectado|desconectado)").unwrap();
 }
@@ -23,7 +24,7 @@ impl Check for EventLogCheck {
     }
 
     fn name(&self) -> &str {
-        "Verificação do Log de Eventos"
+        "Verificacao do Log de Eventos"
     }
 
     fn run(&self, runner: &dyn CommandRunner) -> DiagnosticResult {
@@ -37,15 +38,22 @@ impl Check for EventLogCheck {
             return Ok(findings);
         }
 
-        #[derive(serde::Deserialize)]
+        #[derive(Deserialize)]
         struct EventEntry {
-            Id: i32,
-            Level: i32,
-            LevelDisplayName: String,
-            Message: String,
-            TimeCreated: String,
-            LogName: String,
-            ProviderName: String,
+            #[serde(rename = "Id")]
+            id: i32,
+            #[serde(rename = "Level")]
+            level: i32,
+            #[serde(rename = "LevelDisplayName")]
+            _level_display_name: String,
+            #[serde(rename = "Message")]
+            _message: String,
+            #[serde(rename = "TimeCreated")]
+            time_created: String,
+            #[serde(rename = "LogName")]
+            _log_name: String,
+            #[serde(rename = "ProviderName")]
+            _provider_name: String,
         }
 
         let events: Vec<EventEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
@@ -57,28 +65,28 @@ impl Check for EventLogCheck {
         let _week_ago = now - chrono::Duration::days(7);
 
         for event in events {
-            let timestamp = DateTime::parse_from_rfc3339(&event.TimeCreated)
-                .or_else(|_| DateTime::parse_from_str(&event.TimeCreated, "%Y-%m-%dT%H:%M:%S%.f%z"))
+            let timestamp = DateTime::parse_from_rfc3339(&event.time_created)
+                .or_else(|_| DateTime::parse_from_str(&event.time_created, "%Y-%m-%dT%H:%M:%S%.f%z"))
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or(now);
 
-            let severity = match event.Level {
+            let severity = match event.level {
                 1 => Severity::Critical,
                 2 => Severity::Warning,
                 _ => Severity::Info,
             };
 
             let code = if timestamp > day_ago {
-                format!("event:error:recent:{}", event.Id)
+                format!("event:error:recent:{}", event.id)
             } else {
-                format!("event:error:{}", event.Id)
+                format!("event:error:{}", event.id)
             };
 
             findings.push(Finding {
                 code,
                 category: SymptomCategory::EventLog,
                 severity,
-                message: format!("[{}] {}: {}", event.LogName, event.ProviderName, event.Message.chars().take(200).collect::<String>()),
+                message: format!("[{}] {}: {}", event._log_name, event._provider_name, event._message.chars().take(200).collect::<String>()),
                 timestamp,
                 source: self.id().to_string(),
             });
@@ -96,7 +104,7 @@ impl Check for DiskHealthCheck {
     }
 
     fn name(&self) -> &str {
-        "Verificação de Saúde do Disco"
+        "Verificacao de Saude do Disco"
     }
 
     fn run(&self, runner: &dyn CommandRunner) -> DiagnosticResult {
@@ -108,13 +116,18 @@ impl Check for DiskHealthCheck {
         let disk_output = disk_lines.join("\n");
 
         if !disk_output.trim().is_empty() {
-            #[derive(serde::Deserialize)]
+            #[derive(Deserialize)]
             struct DiskEntry {
-                FriendlyName: String,
-                HealthStatus: String,
-                OperationalStatus: String,
-                SerialNumber: String,
-                Size: u64,
+                #[serde(rename = "FriendlyName")]
+                friendly_name: String,
+                #[serde(rename = "HealthStatus")]
+                health_status: String,
+                #[serde(rename = "OperationalStatus")]
+                operational_status: String,
+                #[serde(rename = "SerialNumber")]
+                serial_number: String,
+                #[serde(rename = "Size")]
+                _size: u64,
             }
 
             let disks: Vec<DiskEntry> = serde_json::from_str(&disk_output).unwrap_or_else(|_| {
@@ -122,17 +135,17 @@ impl Check for DiskHealthCheck {
             });
 
             for disk in disks {
-                let is_healthy = DISK_HEALTH_REGEX.is_match(&disk.HealthStatus) && 
-                                 DISK_HEALTH_REGEX.is_match(&disk.OperationalStatus) &&
-                                 disk.HealthStatus.to_lowercase().contains("healthy");
+                let is_healthy = DISK_HEALTH_REGEX.is_match(&disk.health_status) && 
+                                 DISK_HEALTH_REGEX.is_match(&disk.operational_status) &&
+                                 disk.health_status.to_lowercase().contains("healthy");
 
                 if !is_healthy {
                     findings.push(Finding {
-                        code: format!("disk:unhealthy:{}", disk.SerialNumber),
+                        code: format!("disk:unhealthy:{}", disk.serial_number),
                         category: SymptomCategory::Disk,
                         severity: Severity::Critical,
                         message: format!("Disco {} ({}) - Health: {}, Operational: {}", 
-                            disk.FriendlyName, disk.SerialNumber, disk.HealthStatus, disk.OperationalStatus),
+                            disk.friendly_name, disk.serial_number, disk.health_status, disk.operational_status),
                         timestamp: Utc::now(),
                         source: self.id().to_string(),
                     });
@@ -146,12 +159,16 @@ impl Check for DiskHealthCheck {
         let reliability_output = reliability_lines.join("\n");
 
         if !reliability_output.trim().is_empty() {
-            #[derive(serde::Deserialize)]
+            #[derive(Deserialize)]
             struct ReliabilityEntry {
-                DeviceId: String,
-                ReadErrorsTotal: u64,
-                WriteErrorsTotal: u64,
-                FlushErrorsTotal: u64,
+                #[serde(rename = "DeviceId")]
+                device_id: String,
+                #[serde(rename = "ReadErrorsTotal")]
+                read_errors_total: u64,
+                #[serde(rename = "WriteErrorsTotal")]
+                write_errors_total: u64,
+                #[serde(rename = "FlushErrorsTotal")]
+                flush_errors_total: u64,
             }
 
             let counters: Vec<ReliabilityEntry> = serde_json::from_str(&reliability_output).unwrap_or_else(|_| {
@@ -159,13 +176,13 @@ impl Check for DiskHealthCheck {
             });
 
             for counter in counters {
-                if counter.ReadErrorsTotal > 0 || counter.WriteErrorsTotal > 0 || counter.FlushErrorsTotal > 0 {
+                if counter.read_errors_total > 0 || counter.write_errors_total > 0 || counter.flush_errors_total > 0 {
                     findings.push(Finding {
-                        code: format!("disk:reliability_errors:{}", counter.DeviceId),
+                        code: format!("disk:reliability_errors:{}", counter.device_id),
                         category: SymptomCategory::Disk,
                         severity: Severity::Warning,
                         message: format!("Erros de confiabilidade no disco {}: Leitura={}, Escrita={}, Flush={}", 
-                            counter.DeviceId, counter.ReadErrorsTotal, counter.WriteErrorsTotal, counter.FlushErrorsTotal),
+                            counter.device_id, counter.read_errors_total, counter.write_errors_total, counter.flush_errors_total),
                         timestamp: Utc::now(),
                         source: self.id().to_string(),
                     });
@@ -201,7 +218,7 @@ impl Check for StoppedServicesCheck {
     }
 
     fn name(&self) -> &str {
-        "Verificação de Serviços Parados"
+        "Verificacao de Servicos Parados"
     }
 
     fn run(&self, runner: &dyn CommandRunner) -> DiagnosticResult {
@@ -215,12 +232,16 @@ impl Check for StoppedServicesCheck {
             return Ok(findings);
         }
 
-        #[derive(serde::Deserialize)]
+        #[derive(Deserialize)]
         struct ServiceEntry {
-            Name: String,
-            DisplayName: String,
-            Status: String,
-            StartType: String,
+            #[serde(rename = "Name")]
+            name: String,
+            #[serde(rename = "DisplayName")]
+            display_name: String,
+            #[serde(rename = "Status")]
+            status: String,
+            #[serde(rename = "StartType")]
+            _start_type: String,
         }
 
         let services: Vec<ServiceEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
@@ -228,16 +249,16 @@ impl Check for StoppedServicesCheck {
         });
 
         for service in services {
-            let is_stopped = SERVICE_STATUS_REGEX.is_match(&service.Status) && 
-                             (service.Status.to_lowercase().contains("stopped") || 
-                              service.Status.to_lowercase().contains("parado"));
+            let is_stopped = SERVICE_STATUS_REGEX.is_match(&service.status) && 
+                             (service.status.to_lowercase().contains("stopped") || 
+                              service.status.to_lowercase().contains("parado"));
 
             if is_stopped {
                 findings.push(Finding {
-                    code: format!("service:stopped:{}", service.Name),
+                    code: format!("service:stopped:{}", service.name),
                     category: SymptomCategory::Services,
                     severity: Severity::Warning,
-                    message: format!("Serviço {} ({}) está parado (inicialização automática)", service.DisplayName, service.Name),
+                    message: format!("Servico {} ({}) esta parado (inicializacao automatica)", service.display_name, service.name),
                     timestamp: Utc::now(),
                     source: self.id().to_string(),
                 });
@@ -256,7 +277,7 @@ impl Check for DriverErrorCheck {
     }
 
     fn name(&self) -> &str {
-        "Verificação de Erros de Driver"
+        "Verificacao de Erros de Driver"
     }
 
     fn run(&self, runner: &dyn CommandRunner) -> DiagnosticResult {
@@ -270,12 +291,16 @@ impl Check for DriverErrorCheck {
             return Ok(findings);
         }
 
-        #[derive(serde::Deserialize)]
+        #[derive(Deserialize)]
         struct DeviceEntry {
-            FriendlyName: String,
-            InstanceId: String,
-            Status: String,
-            Class: String,
+            #[serde(rename = "FriendlyName")]
+            _friendly_name: String,
+            #[serde(rename = "InstanceId")]
+            instance_id: String,
+            #[serde(rename = "Status")]
+            _status: String,
+            #[serde(rename = "Class")]
+            _class: String,
         }
 
         let devices: Vec<DeviceEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
@@ -284,10 +309,10 @@ impl Check for DriverErrorCheck {
 
         for device in devices {
             findings.push(Finding {
-                code: format!("driver:error:{}", device.InstanceId),
+                code: format!("driver:error:{}", device.instance_id),
                 category: SymptomCategory::Drivers,
                 severity: Severity::Warning,
-                message: format!("Dispositivo com erro: {} ({}) - Classe: {}", device.FriendlyName, device.InstanceId, device.Class),
+                message: format!("Dispositivo com erro: {} ({}) - Classe: {}", device._friendly_name, device.instance_id, device._class),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -305,7 +330,7 @@ impl Check for SystemIntegrityCheck {
     }
 
     fn name(&self) -> &str {
-        "Verificação de Integridade do Sistema"
+        "Verificacao de Integridade do Sistema"
     }
 
     fn run(&self, runner: &dyn CommandRunner) -> DiagnosticResult {
@@ -318,7 +343,7 @@ impl Check for SystemIntegrityCheck {
 
         let dism_repairable = DISM_HEALTH_REGEX.is_match(&dism_output);
         let dism_healthy = dism_output.to_lowercase().contains("no component store corruption detected") ||
-                          dism_output.to_lowercase().contains("não foi detectada corrupção") ||
+                          dism_output.to_lowercase().contains("nao foi detectada corrupcao") ||
                           dism_output.to_lowercase().contains("the component store is healthy");
 
         if dism_repairable {
@@ -326,7 +351,7 @@ impl Check for SystemIntegrityCheck {
                 code: "dism:repairable".to_string(),
                 category: SymptomCategory::Integrity,
                 severity: Severity::Warning,
-                message: "DISM detectou corrupção reparável no component store".to_string(),
+                message: "DISM detectou corrupcao reparavel no component store".to_string(),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -348,7 +373,7 @@ impl Check for SystemIntegrityCheck {
 
         let sfc_corruption = SFC_REGEX.is_match(&sfc_output);
         let sfc_healthy = sfc_output.to_lowercase().contains("no integrity violations") ||
-                         sfc_output.to_lowercase().contains("nenhuma violação de integridade") ||
+                         sfc_output.to_lowercase().contains("nenhuma violacao de integridade") ||
                          sfc_output.to_lowercase().contains("windows resource protection did not find any integrity violations");
 
         if sfc_corruption && !sfc_healthy {
@@ -356,7 +381,7 @@ impl Check for SystemIntegrityCheck {
                 code: "sfc:corruption_detected".to_string(),
                 category: SymptomCategory::Integrity,
                 severity: Severity::Warning,
-                message: "SFC detectou corrupção de arquivos do sistema".to_string(),
+                message: "SFC detectou corrupcao de arquivos do sistema".to_string(),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -383,7 +408,7 @@ impl Check for NetworkHealthCheck {
     }
 
     fn name(&self) -> &str {
-        "Verificação de Saúde da Rede"
+        "Verificacao de Saude da Rede"
     }
 
     fn run(&self, runner: &dyn CommandRunner) -> DiagnosticResult {
@@ -395,12 +420,16 @@ impl Check for NetworkHealthCheck {
         let adapter_output = adapter_lines.join("\n");
 
         if !adapter_output.trim().is_empty() {
-            #[derive(serde::Deserialize)]
+            #[derive(Deserialize)]
             struct AdapterEntry {
-                Name: String,
-                InterfaceDescription: String,
-                Status: String,
-                LinkSpeed: String,
+                #[serde(rename = "Name")]
+                name: String,
+                #[serde(rename = "InterfaceDescription")]
+                _interface_description: String,
+                #[serde(rename = "Status")]
+                status: String,
+                #[serde(rename = "LinkSpeed")]
+                _link_speed: String,
             }
 
             let adapters: Vec<AdapterEntry> = serde_json::from_str(&adapter_output).unwrap_or_else(|_| {
@@ -408,7 +437,7 @@ impl Check for NetworkHealthCheck {
             });
 
             for adapter in adapters {
-                let status_lower = adapter.Status.to_lowercase();
+                let status_lower = adapter.status.to_lowercase();
                 // Check for exact status values to avoid substring issues (e.g., "Disconnected" contains "connected")
                 let is_up = status_lower == "up" 
                     || status_lower == "connected" 
@@ -418,10 +447,10 @@ impl Check for NetworkHealthCheck {
 
                 if !is_up {
                     findings.push(Finding {
-                        code: format!("network:adapter_down:{}", adapter.Name),
+                        code: format!("network:adapter_down:{}", adapter.name),
                         category: SymptomCategory::Network,
                         severity: Severity::Warning,
-                        message: format!("Adaptador de rede {} ({}) está down", adapter.Name, adapter.InterfaceDescription),
+                        message: format!("Adaptador de rede {} ({}) esta down", adapter.name, adapter._interface_description),
                         timestamp: Utc::now(),
                         source: self.id().to_string(),
                     });
@@ -444,7 +473,7 @@ impl Check for NetworkHealthCheck {
                 code: "network:dns_failure".to_string(),
                 category: SymptomCategory::Network,
                 severity: Severity::Warning,
-                message: "Falha na resolução DNS (example.com)".to_string(),
+                message: "Falha na resolucao DNS (example.com)".to_string(),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -506,3 +535,11 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(NetworkHealthCheck),
     ]
 }
+
+
+
+
+
+
+
+

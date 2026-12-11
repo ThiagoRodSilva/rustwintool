@@ -2,14 +2,14 @@ use crate::services::CommandRunner;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Severity {
     Info,
     Warning,
     Critical,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SymptomCategory {
     EventLog,
     Disk,
@@ -51,31 +51,6 @@ pub trait Check: Send + Sync {
 
 mod checks;
 pub use checks::*;
-
-fn run_powershell_json<T>(runner: &dyn CommandRunner, command: &str) -> Result<Vec<T>, DiagnosticError>
-where
-    T: for<'de> serde::Deserialize<'de>,
-{
-    let mut output = String::new();
-    let result = runner.run_captured(command, 60, &mut |line| {
-        output.push_str(line);
-        output.push('\n');
-    })?;
-
-    if result.exit_code != 0 {
-        return Err(DiagnosticError::Parse(format!(
-            "Command failed with exit code {}: {}",
-            result.exit_code, result.stderr
-        )));
-    }
-
-    let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    serde_json::from_str(trimmed).map_err(|e| DiagnosticError::Parse(format!("JSON parse error: {}", e)))
-}
 
 fn run_powershell_lines(runner: &dyn CommandRunner, command: &str) -> Result<Vec<String>, DiagnosticError> {
     let mut lines = Vec::new();

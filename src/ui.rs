@@ -96,11 +96,12 @@ pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
                     ]
                 );
                 let _ = shutdown_if_enabled(executor, shutdown_enabled);
+                println!("\nPressione Enter para continuar...");
+                let _ = std::io::stdin().read_line(&mut String::new());
                 continue;
             }
             Ok(MenuAction::RunDiagnostic) => {
                 println!("Iniciando Assistente de Diagnóstico e Reparo...");
-                println!("Nota: Use 'cargo run -- --diagnose' para a versão completa com logs e elevação automática.");
                 println!("Executando diagnósticos básicos...");
                 let _ = seq_execute(
                     executor,
@@ -110,6 +111,8 @@ pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
                     ]
                 );
                 let _ = shutdown_if_enabled(executor, shutdown_enabled);
+                println!("\nPressione Enter para continuar...");
+                let _ = std::io::stdin().read_line(&mut String::new());
                 continue;
             }
             Ok(MenuAction::RunCommand(cmd_num)) => {
