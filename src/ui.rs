@@ -5,7 +5,6 @@ use crate::services::{
 };
 use crate::shell::SHELL;
 use std::io;
-use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum MenuAction {
@@ -14,7 +13,6 @@ pub enum MenuAction {
     RunRepair,
     RunDiagnostic,
     RunBackup,
-    RunProgramsRestore,
     RunCommand(u8),
     Invalid,
 }
@@ -36,7 +34,6 @@ pub fn parse_menu_input(input: &str, max_option: u8) -> Result<MenuAction, Parse
         "R" => Ok(MenuAction::RunRepair),
         "A" => Ok(MenuAction::RunDiagnostic),
         "B" => Ok(MenuAction::RunBackup),
-        "P" => Ok(MenuAction::RunProgramsRestore),
         _ => match input.parse::<u8>() {
             Ok(n) if n >= 1 && n <= max_option => Ok(MenuAction::RunCommand(n)),
             _ => Ok(MenuAction::Invalid),
@@ -83,7 +80,6 @@ pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
         println!(
             "Para fazer Backup de Perfil e Programas (HD Externo), digite (B) e pressione Enter."
         );
-        println!("Para restaurar Programas de um backup existente, digite (P) e pressione Enter.");
         println!("----------------");
         println!("Escolha um comando: ");
         let mut r_user = String::new();
@@ -142,10 +138,6 @@ pub fn ui_main_with_executor<E: CommandExecutor>(executor: &E) {
             }
             Ok(MenuAction::RunBackup) => {
                 run_backup_interactive(executor);
-                continue;
-            }
-            Ok(MenuAction::RunProgramsRestore) => {
-                run_restore_interactive(executor);
                 continue;
             }
             Ok(MenuAction::RunCommand(cmd_num)) => {
@@ -253,63 +245,10 @@ fn run_backup_interactive<E: CommandExecutor>(_executor: &E) {
         .expect("Erro ao ler entrada");
     let dry_run = dry_run_input.trim().eq_ignore_ascii_case("s");
 
-    // Programas instalados (Registro + relatórios reinstaláveis)
-    let inventory_programs = ask_yes_no(
-        "Incluir inventário de programas instalados (Registro + relatórios)? (S/n)",
-        true,
-    );
-    let winget_export = if inventory_programs {
-        ask_yes_no(
-            "Exportar manifesto de pacotes via winget quando disponível? (S/n)",
-            true,
-        )
-    } else {
-        false
-    };
-
-    // Aplicativos portáteis com seleção por pasta
-    println!("\nPastas de aplicativos portáteis detectadas:");
-    let default_folders = BackupConfig::default().resolved_portable_folders();
-    for (i, folder) in default_folders.iter().enumerate() {
-        println!(
-            "  {} - {}{}",
-            i + 1,
-            folder,
-            if Path::new(folder).is_dir() {
-                ""
-            } else {
-                " (não encontrada)"
-            }
-        );
-    }
-    println!("Copiar quais pastas? (números separados por vírgula, Enter = todas, 0 = nenhuma): ");
-    let mut selection = String::new();
-    io::stdin()
-        .read_line(&mut selection)
-        .expect("Erro ao ler entrada");
-
-    let portable_folders: Vec<String> = match selection.trim() {
-        "" => default_folders,
-        "0" => Vec::new(),
-        picked => picked
-            .split(',')
-            .filter_map(|n| n.trim().parse::<usize>().ok())
-            .filter(|n| *n >= 1 && *n <= default_folders.len())
-            .map(|n| default_folders[n - 1].clone())
-            .collect(),
-    };
-
     let config = BackupConfig {
         dry_run,
-        folders: BackupConfig::default().folders,
-        inventory_programs,
-        winget_export,
-        portable_folders,
+        ..Default::default()
     };
-
-    if dry_run {
-        print_backup_plan(&config, selected_drive);
-    }
 
     println!(
         "\nIniciando backup{}...",
@@ -343,195 +282,6 @@ fn run_backup_interactive<E: CommandExecutor>(_executor: &E) {
             println!("\nErro durante o backup: {}", e);
             let stats = crate::backup::BackupStats::default();
             let _ = log_backup_complete(&selected_drive.letter, &stats, dry_run);
-        }
-    }
-
-    println!("\nPressione Enter para continuar...");
-    let _ = std::io::stdin().read_line(&mut String::new());
-}
-
-/// Pergunta de confirmação com default configurável (mesmo estilo `(S/n)` do menu).
-fn ask_yes_no(prompt: &str, default_yes: bool) -> bool {
-    println!("{}: ", prompt);
-    let mut input = String::new();
-    io::stdin()
-        .read_line(&mut input)
-        .expect("Erro ao ler entrada");
-    match input.trim().to_lowercase().as_str() {
-        "" => default_yes,
-        "s" | "sim" | "y" => true,
-        _ => false,
-    }
-}
-
-/// Resumo do que a simulação de backup detectou.
-fn print_backup_plan(config: &BackupConfig, drive: &crate::backup::UsbDrive) {
-    println!("\n=== Simulação (DRY-RUN) ===");
-
-    if config.inventory_programs {
-        let programs = crate::programs::collect_installed_programs();
-        let (system, user) = crate::programs::count_by_scope(&programs);
-        println!(
-            "Programas detectados: {} ({} do usuário, {} do sistema)",
-            programs.len(),
-            user,
-            system
-        );
-    } else {
-        println!("Inventário de programas: desativado");
-    }
-
-    let folders = config.resolved_portable_folders();
-    let estimated =
-        crate::programs::estimate_portable_size(&folders) as f64 / (1024.0 * 1024.0 * 1024.0);
-    println!(
-        "Pastas portáteis: {} (estimado {:.2} GB)",
-        folders.len(),
-        estimated
-    );
-    println!(
-        "Espaço livre no drive {}: {:.1} GB",
-        drive.letter, drive.free_gb
-    );
-}
-
-/// Menu interativo de restauração: lista snapshots, programas catalogados e
-/// restaura portáteis/perfil para o destino escolhido.
-fn run_restore_interactive<E: CommandExecutor>(_executor: &E) {
-    println!("\n=== Restauração de Programas (HD Externo) ===");
-
-    let mut snapshots: Vec<(String, crate::restore::SnapshotInfo)> = Vec::new();
-    for letter in ('A'..='Z').map(|c| c.to_string()) {
-        if !Path::new(&format!("{}:\\", letter)).exists() {
-            continue;
-        }
-        if let Ok(found) = crate::restore::list_snapshots(&letter) {
-            snapshots.extend(found.into_iter().map(|s| (letter.clone(), s)));
-        }
-    }
-    snapshots.sort_by(|a, b| b.1.timestamp.cmp(&a.1.timestamp));
-
-    if snapshots.is_empty() {
-        println!("Nenhum backup encontrado nos drives conectados.");
-        println!("\nPressione Enter para continuar...");
-        let _ = std::io::stdin().read_line(&mut String::new());
-        return;
-    }
-
-    println!("\nSnapshots disponíveis:");
-    for (i, (letter, snapshot)) in snapshots.iter().enumerate() {
-        println!(
-            "  {} - drive {} | {} | {} programas | {} portáteis | {:.1} MB",
-            i + 1,
-            letter,
-            snapshot.timestamp,
-            snapshot.programs.len(),
-            snapshot.portable_apps.len(),
-            snapshot.size_bytes as f64 / (1024.0 * 1024.0)
-        );
-    }
-    println!(
-        "Escolha o snapshot (1-{}) ou 0 para cancelar: ",
-        snapshots.len()
-    );
-
-    let mut input = String::new();
-    io::stdin()
-        .read_line(&mut input)
-        .expect("Erro ao ler entrada");
-    let choice: usize = match input.trim().parse() {
-        Ok(n) if n >= 1 && n <= snapshots.len() => n,
-        _ => {
-            println!("Opção inválida ou cancelado.");
-            println!("\nPressione Enter para continuar...");
-            let _ = std::io::stdin().read_line(&mut String::new());
-            return;
-        }
-    };
-
-    let (letter, snapshot) = &snapshots[choice - 1];
-    println!("\nSnapshot: {} ({}:)", snapshot.timestamp, letter);
-    for program in &snapshot.programs {
-        println!(
-            "  - {} [{}]{}",
-            program.name,
-            program.scope.as_str(),
-            program
-                .version
-                .as_ref()
-                .map(|v| format!(" v{}", v))
-                .unwrap_or_default()
-        );
-    }
-    if !snapshot.profile_folders.is_empty() {
-        println!("\nPastas de perfil: {:?}", snapshot.profile_folders);
-    }
-    if !snapshot.portable_apps.is_empty() {
-        println!("Aplicativos portáteis: {:?}", snapshot.portable_apps);
-    }
-
-    if let Some(script) = crate::restore::reinstall_script_path(&snapshot.path) {
-        println!("\nScript de reinstalação disponível: {}", script.display());
-        if ask_yes_no(
-            "Exibir as instruções/script no terminal agora? (s/N)",
-            false,
-        ) && let Ok(content) = std::fs::read_to_string(&script)
-        {
-            println!("{}", content);
-        }
-    }
-
-    let restore_portable = !snapshot.portable_apps.is_empty()
-        && ask_yes_no("Restaurar aplicativos portáteis? (s/N)", false);
-    if restore_portable {
-        println!("Destino dos aplicativos portáteis (Enter = %USERPROFILE%): ");
-        let mut dest = String::new();
-        io::stdin()
-            .read_line(&mut dest)
-            .expect("Erro ao ler entrada");
-        let dest = crate::backup::expand_env(if dest.trim().is_empty() {
-            "%USERPROFILE%"
-        } else {
-            dest.trim()
-        });
-
-        let stats = crate::restore::restore_portable(&snapshot.path, Path::new(&dest), &[], false);
-        match stats {
-            Ok(stats) => {
-                println!(
-                    "  Copiados: {} | Ignorados: {} | Falhas: {}",
-                    stats.copied_files, stats.skipped_unchanged, stats.failed_files
-                );
-                crate::restore::log_restore_summary(&snapshot.path, &stats, false);
-            }
-            Err(e) => println!("  Erro ao restaurar portáteis: {}", e),
-        }
-    }
-
-    let restore_profile = !snapshot.profile_folders.is_empty()
-        && ask_yes_no("Restaurar pastas de perfil? (s/N)", false);
-    if restore_profile {
-        println!("Destino das pastas de perfil (Enter = %USERPROFILE%): ");
-        let mut dest = String::new();
-        io::stdin()
-            .read_line(&mut dest)
-            .expect("Erro ao ler entrada");
-        let dest = crate::backup::expand_env(if dest.trim().is_empty() {
-            "%USERPROFILE%"
-        } else {
-            dest.trim()
-        });
-
-        let stats = crate::restore::restore_profile(&snapshot.path, Path::new(&dest), false);
-        match stats {
-            Ok(stats) => {
-                println!(
-                    "  Copiados: {} | Ignorados: {} | Falhas: {}",
-                    stats.copied_files, stats.skipped_unchanged, stats.failed_files
-                );
-                crate::restore::log_restore_summary(&snapshot.path, &stats, false);
-            }
-            Err(e) => println!("  Erro ao restaurar perfil: {}", e),
         }
     }
 
