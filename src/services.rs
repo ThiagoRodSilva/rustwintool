@@ -1,6 +1,6 @@
-﻿use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -120,18 +120,27 @@ pub fn comands(cmd: Vec<(&str, &str)>) -> HashMap<String, String> {
     comands
 }
 
-pub fn execute<E: CommandExecutor + ?Sized>(executor: &E, command: &str) -> Result<(), std::io::Error> {
+pub fn execute<E: CommandExecutor + ?Sized>(
+    executor: &E,
+    command: &str,
+) -> Result<(), std::io::Error> {
     executor.execute(command)
 }
 
-pub fn seq_execute<E: CommandExecutor + ?Sized>(executor: &E, commands: Vec<&str>) -> Result<(), std::io::Error> {
+pub fn seq_execute<E: CommandExecutor + ?Sized>(
+    executor: &E,
+    commands: Vec<&str>,
+) -> Result<(), std::io::Error> {
     for command in commands {
         executor.execute(command)?;
     }
     Ok(())
 }
 
-pub fn shutdown_if_enabled<E: CommandExecutor + ?Sized>(executor: &E, enabled: bool) -> Result<(), std::io::Error> {
+pub fn shutdown_if_enabled<E: CommandExecutor + ?Sized>(
+    executor: &E,
+    enabled: bool,
+) -> Result<(), std::io::Error> {
     if enabled {
         executor.execute("shutdown /s /t 0")?;
     }
@@ -175,7 +184,10 @@ pub mod test_utils {
         }
 
         pub fn with_result(self: &Arc<Self>, command: &str, result: CommandResult) -> Arc<Self> {
-            self.captured_results.lock().unwrap().insert(command.to_string(), result);
+            self.captured_results
+                .lock()
+                .unwrap()
+                .insert(command.to_string(), result);
             self.clone()
         }
     }

@@ -18,7 +18,7 @@ Windows diagnostic and repair tool written in Rust. Runs PowerShell checks, appl
 
 ## CLI Modes
 
-- **Interactive** (no args): Traditional menu UI (`src/ui.rs`)
+- **Interactive** (no args): Traditional menu UI (`src/ui.rs`) — `B` = backup de perfil/programas portáteis, `P` = programas & restauração
 - **Diagnostic** (`--diagnose`): Runs all checks, optionally applies repairs
   - `--dry-run` — show plan only
   - `--json` — JSON output
@@ -27,6 +27,15 @@ Windows diagnostic and repair tool written in Rust. Runs PowerShell checks, appl
   - `--severity <sev>` — filter: info, warning, critical
   - `--no-confirm` — skip prompts
   - `--list-categories` / `--list-checks` / `--list-repairs` — enumerate
+- **Backup** (`--backup [--backup-drive <letra>]`): perfil + programas + portáteis
+  - `--dry-run` — simulation: counts programs (System/User) and estimates portable sizes
+  - `--no-programs` — skip Registry inventory and reports
+  - `--no-winget` — skip `winget export`
+  - `--portable-dir <pasta>` — extra portable folder (repeatable, `%VAR%` accepted)
+- **Restore** (`--restore [--restore-drive <letra>]`): lists snapshots, restores portable apps/profile
+  - `--restore-dest <dir>` — restore destination (default `%USERPROFILE%`)
+  - `--restore-script` — run the snapshot's `reinstall-programas.ps1`
+  - `--dry-run` — show plan only
 
 ## Architecture
 
@@ -41,11 +50,27 @@ src/
 ├── repairs/
 │   ├── mod.rs       # Repair trait, RiskLevel, RepairStatus, RepairOutcome
 │   └── implementations.rs  # 5 built-in repairs
+├── backup.rs        # Backup engine: config, drive detection, incremental copy, portable apps
+├── programs.rs      # Registry inventory (winreg) + json/md/ps1 reports
+├── restore.rs       # Snapshot listing + restore of profile/portable apps
 ├── services.rs      # CommandExecutor/CommandRunner traits, RealExecutor, MockRunner
 ├── shell.rs         # Static SHELL map for interactive UI commands
 ├── elevation.rs     # Admin elevation check (UAC)
 └── logging.rs       # Structured logging (JSON lines)
 ```
+
+### Backup layout
+
+Snapshot = `<drive>:\RustWinTool_Backup\<usuario>\<AAAAMMDD_HHMMSS>\`
+
+- `Perfil\<pasta>\` — configured profile folders
+- `Portateis\<app>\` — portable apps (cache/temp ignored: `Cache`, `Code Cache`, `GPUCache`, `Crashpad`, `*.tmp`, `*.log`)
+- `Programas\` — `programas-instalados.json`, `programas-instalados.md`, `reinstall-programas.ps1`, `apps_winget.json`
+- `backup_log.txt` — append-only log (also used for restore summaries)
+
+`BackupConfig` fields: `dry_run`, `folders`, `inventory_programs`, `winget_export`, `portable_folders` — all `#[serde(default)]`, so existing config JSON keeps loading.
+
+Registry read (`programs::collect_installed_programs`, `#[cfg(windows)]` via `winreg`): `HKCU`, `HKLM`, `HKLM\WOW6432Node` `...\CurrentVersion\Uninstall`; drops entries without `DisplayName`, `SystemComponent=1`, `ParentKeyName`, and update/hotfix/KB names; dedups by (name, version, publisher) lowercase preferring `System`.
 
 ### Key Types
 

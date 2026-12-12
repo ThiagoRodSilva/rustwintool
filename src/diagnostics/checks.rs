@@ -1,4 +1,4 @@
-﻿use crate::diagnostics::*;
+use crate::diagnostics::*;
 use crate::services::CommandRunner;
 use chrono::{DateTime, Utc};
 use regex::Regex;
@@ -57,7 +57,10 @@ impl Check for EventLogCheck {
         }
 
         let events: Vec<EventEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
-            output.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+            output
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
         });
 
         let now = Utc::now();
@@ -66,7 +69,9 @@ impl Check for EventLogCheck {
 
         for event in events {
             let timestamp = DateTime::parse_from_rfc3339(&event.time_created)
-                .or_else(|_| DateTime::parse_from_str(&event.time_created, "%Y-%m-%dT%H:%M:%S%.f%z"))
+                .or_else(|_| {
+                    DateTime::parse_from_str(&event.time_created, "%Y-%m-%dT%H:%M:%S%.f%z")
+                })
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or(now);
 
@@ -86,7 +91,12 @@ impl Check for EventLogCheck {
                 code,
                 category: SymptomCategory::EventLog,
                 severity,
-                message: format!("[{}] {}: {}", event._log_name, event._provider_name, event._message.chars().take(200).collect::<String>()),
+                message: format!(
+                    "[{}] {}: {}",
+                    event._log_name,
+                    event._provider_name,
+                    event._message.chars().take(200).collect::<String>()
+                ),
                 timestamp,
                 source: self.id().to_string(),
             });
@@ -131,21 +141,29 @@ impl Check for DiskHealthCheck {
             }
 
             let disks: Vec<DiskEntry> = serde_json::from_str(&disk_output).unwrap_or_else(|_| {
-                disk_output.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+                disk_output
+                    .lines()
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .collect()
             });
 
             for disk in disks {
-                let is_healthy = DISK_HEALTH_REGEX.is_match(&disk.health_status) && 
-                                 DISK_HEALTH_REGEX.is_match(&disk.operational_status) &&
-                                 disk.health_status.to_lowercase().contains("healthy");
+                let is_healthy = DISK_HEALTH_REGEX.is_match(&disk.health_status)
+                    && DISK_HEALTH_REGEX.is_match(&disk.operational_status)
+                    && disk.health_status.to_lowercase().contains("healthy");
 
                 if !is_healthy {
                     findings.push(Finding {
                         code: format!("disk:unhealthy:{}", disk.serial_number),
                         category: SymptomCategory::Disk,
                         severity: Severity::Critical,
-                        message: format!("Disco {} ({}) - Health: {}, Operational: {}", 
-                            disk.friendly_name, disk.serial_number, disk.health_status, disk.operational_status),
+                        message: format!(
+                            "Disco {} ({}) - Health: {}, Operational: {}",
+                            disk.friendly_name,
+                            disk.serial_number,
+                            disk.health_status,
+                            disk.operational_status
+                        ),
                         timestamp: Utc::now(),
                         source: self.id().to_string(),
                     });
@@ -171,18 +189,30 @@ impl Check for DiskHealthCheck {
                 flush_errors_total: u64,
             }
 
-            let counters: Vec<ReliabilityEntry> = serde_json::from_str(&reliability_output).unwrap_or_else(|_| {
-                reliability_output.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
-            });
+            let counters: Vec<ReliabilityEntry> = serde_json::from_str(&reliability_output)
+                .unwrap_or_else(|_| {
+                    reliability_output
+                        .lines()
+                        .filter_map(|line| serde_json::from_str(line).ok())
+                        .collect()
+                });
 
             for counter in counters {
-                if counter.read_errors_total > 0 || counter.write_errors_total > 0 || counter.flush_errors_total > 0 {
+                if counter.read_errors_total > 0
+                    || counter.write_errors_total > 0
+                    || counter.flush_errors_total > 0
+                {
                     findings.push(Finding {
                         code: format!("disk:reliability_errors:{}", counter.device_id),
                         category: SymptomCategory::Disk,
                         severity: Severity::Warning,
-                        message: format!("Erros de confiabilidade no disco {}: Leitura={}, Escrita={}, Flush={}", 
-                            counter.device_id, counter.read_errors_total, counter.write_errors_total, counter.flush_errors_total),
+                        message: format!(
+                            "Erros de confiabilidade no disco {}: Leitura={}, Escrita={}, Flush={}",
+                            counter.device_id,
+                            counter.read_errors_total,
+                            counter.write_errors_total,
+                            counter.flush_errors_total
+                        ),
                         timestamp: Utc::now(),
                         source: self.id().to_string(),
                     });
@@ -245,20 +275,26 @@ impl Check for StoppedServicesCheck {
         }
 
         let services: Vec<ServiceEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
-            output.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+            output
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
         });
 
         for service in services {
-            let is_stopped = SERVICE_STATUS_REGEX.is_match(&service.status) && 
-                             (service.status.to_lowercase().contains("stopped") || 
-                              service.status.to_lowercase().contains("parado"));
+            let is_stopped = SERVICE_STATUS_REGEX.is_match(&service.status)
+                && (service.status.to_lowercase().contains("stopped")
+                    || service.status.to_lowercase().contains("parado"));
 
             if is_stopped {
                 findings.push(Finding {
                     code: format!("service:stopped:{}", service.name),
                     category: SymptomCategory::Services,
                     severity: Severity::Warning,
-                    message: format!("Servico {} ({}) esta parado (inicializacao automatica)", service.display_name, service.name),
+                    message: format!(
+                        "Servico {} ({}) esta parado (inicializacao automatica)",
+                        service.display_name, service.name
+                    ),
                     timestamp: Utc::now(),
                     source: self.id().to_string(),
                 });
@@ -304,7 +340,10 @@ impl Check for DriverErrorCheck {
         }
 
         let devices: Vec<DeviceEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
-            output.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+            output
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
         });
 
         for device in devices {
@@ -312,7 +351,10 @@ impl Check for DriverErrorCheck {
                 code: format!("driver:error:{}", device.instance_id),
                 category: SymptomCategory::Drivers,
                 severity: Severity::Warning,
-                message: format!("Dispositivo com erro: {} ({}) - Classe: {}", device._friendly_name, device.instance_id, device._class),
+                message: format!(
+                    "Dispositivo com erro: {} ({}) - Classe: {}",
+                    device._friendly_name, device.instance_id, device._class
+                ),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -342,9 +384,15 @@ impl Check for SystemIntegrityCheck {
         let dism_output = dism_lines.join("\n");
 
         let dism_repairable = DISM_HEALTH_REGEX.is_match(&dism_output);
-        let dism_healthy = dism_output.to_lowercase().contains("no component store corruption detected") ||
-                          dism_output.to_lowercase().contains("nao foi detectada corrupcao") ||
-                          dism_output.to_lowercase().contains("the component store is healthy");
+        let dism_healthy = dism_output
+            .to_lowercase()
+            .contains("no component store corruption detected")
+            || dism_output
+                .to_lowercase()
+                .contains("nao foi detectada corrupcao")
+            || dism_output
+                .to_lowercase()
+                .contains("the component store is healthy");
 
         if dism_repairable {
             findings.push(Finding {
@@ -360,7 +408,10 @@ impl Check for SystemIntegrityCheck {
                 code: "dism:unknown".to_string(),
                 category: SymptomCategory::Integrity,
                 severity: Severity::Info,
-                message: format!("DISM checkhealth resultado: {}", dism_output.lines().next().unwrap_or("")),
+                message: format!(
+                    "DISM checkhealth resultado: {}",
+                    dism_output.lines().next().unwrap_or("")
+                ),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -372,9 +423,15 @@ impl Check for SystemIntegrityCheck {
         let sfc_output = sfc_lines.join("\n");
 
         let sfc_corruption = SFC_REGEX.is_match(&sfc_output);
-        let sfc_healthy = sfc_output.to_lowercase().contains("no integrity violations") ||
-                         sfc_output.to_lowercase().contains("nenhuma violacao de integridade") ||
-                         sfc_output.to_lowercase().contains("windows resource protection did not find any integrity violations");
+        let sfc_healthy = sfc_output
+            .to_lowercase()
+            .contains("no integrity violations")
+            || sfc_output
+                .to_lowercase()
+                .contains("nenhuma violacao de integridade")
+            || sfc_output
+                .to_lowercase()
+                .contains("windows resource protection did not find any integrity violations");
 
         if sfc_corruption && !sfc_healthy {
             findings.push(Finding {
@@ -390,7 +447,10 @@ impl Check for SystemIntegrityCheck {
                 code: "sfc:unknown".to_string(),
                 category: SymptomCategory::Integrity,
                 severity: Severity::Info,
-                message: format!("SFC verifyonly resultado: {}", sfc_output.lines().next().unwrap_or("")),
+                message: format!(
+                    "SFC verifyonly resultado: {}",
+                    sfc_output.lines().next().unwrap_or("")
+                ),
                 timestamp: Utc::now(),
                 source: self.id().to_string(),
             });
@@ -432,15 +492,19 @@ impl Check for NetworkHealthCheck {
                 _link_speed: String,
             }
 
-            let adapters: Vec<AdapterEntry> = serde_json::from_str(&adapter_output).unwrap_or_else(|_| {
-                adapter_output.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
-            });
+            let adapters: Vec<AdapterEntry> =
+                serde_json::from_str(&adapter_output).unwrap_or_else(|_| {
+                    adapter_output
+                        .lines()
+                        .filter_map(|line| serde_json::from_str(line).ok())
+                        .collect()
+                });
 
             for adapter in adapters {
                 let status_lower = adapter.status.to_lowercase();
                 // Check for exact status values to avoid substring issues (e.g., "Disconnected" contains "connected")
-                let is_up = status_lower == "up" 
-                    || status_lower == "connected" 
+                let is_up = status_lower == "up"
+                    || status_lower == "connected"
                     || status_lower == "conectado"
                     || status_lower == "enabled"
                     || status_lower == "habilitado";
@@ -450,7 +514,10 @@ impl Check for NetworkHealthCheck {
                         code: format!("network:adapter_down:{}", adapter.name),
                         category: SymptomCategory::Network,
                         severity: Severity::Warning,
-                        message: format!("Adaptador de rede {} ({}) esta down", adapter.name, adapter._interface_description),
+                        message: format!(
+                            "Adaptador de rede {} ({}) esta down",
+                            adapter.name, adapter._interface_description
+                        ),
                         timestamp: Utc::now(),
                         source: self.id().to_string(),
                     });
@@ -463,10 +530,10 @@ impl Check for NetworkHealthCheck {
         let dns_lines = run_powershell_lines(runner, dns_command)?;
         let dns_output = dns_lines.join("\n");
 
-        let dns_failed = dns_output.trim().is_empty() || 
-                        dns_output.to_lowercase().contains("error") ||
-                        dns_output.to_lowercase().contains("erro") ||
-                        dns_output.to_lowercase().contains("failed");
+        let dns_failed = dns_output.trim().is_empty()
+            || dns_output.to_lowercase().contains("error")
+            || dns_output.to_lowercase().contains("erro")
+            || dns_output.to_lowercase().contains("failed");
 
         if dns_failed {
             findings.push(Finding {
@@ -480,14 +547,15 @@ impl Check for NetworkHealthCheck {
         }
 
         // Test-NetConnection
-        let tnc_command = "Test-NetConnection -ComputerName 8.8.8.8 -Port 53 -InformationLevel Quiet";
+        let tnc_command =
+            "Test-NetConnection -ComputerName 8.8.8.8 -Port 53 -InformationLevel Quiet";
         let tnc_lines = run_powershell_lines(runner, tnc_command)?;
         let tnc_output = tnc_lines.join("\n");
 
-        let connectivity_failed = tnc_output.trim().to_lowercase() == "false" ||
-                                 tnc_output.to_lowercase().contains("error") ||
-                                 tnc_output.to_lowercase().contains("erro") ||
-                                 tnc_output.to_lowercase().contains("failed");
+        let connectivity_failed = tnc_output.trim().to_lowercase() == "false"
+            || tnc_output.to_lowercase().contains("error")
+            || tnc_output.to_lowercase().contains("erro")
+            || tnc_output.to_lowercase().contains("failed");
 
         if connectivity_failed {
             findings.push(Finding {
@@ -501,14 +569,15 @@ impl Check for NetworkHealthCheck {
         }
 
         // Test socket (winsock)
-        let socket_command = "Test-NetConnection -ComputerName localhost -Port 135 -InformationLevel Quiet";
+        let socket_command =
+            "Test-NetConnection -ComputerName localhost -Port 135 -InformationLevel Quiet";
         let socket_lines = run_powershell_lines(runner, socket_command)?;
         let socket_output = socket_lines.join("\n");
 
-        let socket_failed = socket_output.trim().to_lowercase() == "false" ||
-                           socket_output.to_lowercase().contains("error") ||
-                           socket_output.to_lowercase().contains("erro") ||
-                           socket_output.to_lowercase().contains("failed");
+        let socket_failed = socket_output.trim().to_lowercase() == "false"
+            || socket_output.to_lowercase().contains("error")
+            || socket_output.to_lowercase().contains("erro")
+            || socket_output.to_lowercase().contains("failed");
 
         if socket_failed {
             findings.push(Finding {
@@ -535,11 +604,3 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(NetworkHealthCheck),
     ]
 }
-
-
-
-
-
-
-
-

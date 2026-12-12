@@ -1,8 +1,11 @@
-pub mod ui;
+pub mod backup;
+pub mod diagnostics;
+pub mod elevation;
+pub mod engine;
+pub mod logging;
+pub mod programs;
+pub mod repairs;
+pub mod restore;
 pub mod services;
 pub mod shell;
-pub mod diagnostics;
-pub mod repairs;
-pub mod engine;
-pub mod elevation;
-pub mod logging;
+pub mod ui;

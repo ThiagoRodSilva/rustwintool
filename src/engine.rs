@@ -1,5 +1,8 @@
 use crate::diagnostics::{Check, DiagnosticResult, Finding};
-use crate::logging::{log_diagnostic_complete, log_diagnostic_start, log_repair_executed, log_repair_plan, log_restore_point_created};
+use crate::logging::{
+    log_diagnostic_complete, log_diagnostic_start, log_repair_executed, log_repair_plan,
+    log_restore_point_created,
+};
 use crate::repairs::{Repair, RepairError, RepairOutcome, RepairStatus};
 use crate::services::{CommandExecutor, CommandRunner};
 
@@ -45,7 +48,7 @@ impl DiagnosticEngine {
         confirm: bool,
     ) -> Result<Vec<RepairOutcome>, RepairError> {
         let applicable_repairs = self.filter_applicable_repairs(findings);
-        
+
         if applicable_repairs.is_empty() {
             return Ok(vec![RepairOutcome {
                 status: RepairStatus::AlreadyHealthy,
@@ -59,7 +62,7 @@ impl DiagnosticEngine {
 
         for repair in applicable_repairs {
             let plan = repair.dry_run_plan(findings);
-            
+
             if dry_run {
                 log_repair_plan(repair.id(), findings, &plan, true)?;
                 outcomes.push(RepairOutcome {
