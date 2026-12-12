@@ -19,12 +19,33 @@ fn shell_has_no_duplicate_descriptions() {
 #[test]
 fn shell_contains_expected_core_commands() {
     let descriptions: Vec<&str> = SHELL.iter().map(|(d, _)| *d).collect();
-    
-    assert!(descriptions.iter().any(|d| d.contains("sfc")), "Missing sfc");
-    assert!(descriptions.iter().any(|d| d.contains("chkdsk")), "Missing chkdsk");
-    assert!(descriptions.iter().any(|d| d.contains("DISM")), "Missing DISM");
-    assert!(descriptions.iter().any(|d| d.contains("Winsock")), "Missing Winsock reset");
-    assert!(descriptions.iter().any(|d| d.contains("TCP/IP")), "Missing TCP/IP reset");
-    assert!(descriptions.iter().any(|d| d.contains("DNS")), "Missing DNS flush");
-    assert!(descriptions.iter().any(|d| d.contains("Winget")), "Missing Winget");
+
+    assert!(
+        descriptions.iter().any(|d| d.contains("sfc")),
+        "Missing sfc"
+    );
+    assert!(
+        descriptions.iter().any(|d| d.contains("chkdsk")),
+        "Missing chkdsk"
+    );
+    assert!(
+        descriptions.iter().any(|d| d.contains("DISM")),
+        "Missing DISM"
+    );
+    assert!(
+        descriptions.iter().any(|d| d.contains("Winsock")),
+        "Missing Winsock reset"
+    );
+    assert!(
+        descriptions.iter().any(|d| d.contains("TCP/IP")),
+        "Missing TCP/IP reset"
+    );
+    assert!(
+        descriptions.iter().any(|d| d.contains("DNS")),
+        "Missing DNS flush"
+    );
+    assert!(
+        descriptions.iter().any(|d| d.contains("Winget")),
+        "Missing Winget"
+    );
 }

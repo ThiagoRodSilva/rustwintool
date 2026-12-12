@@ -1,15 +1,15 @@
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
 #[cfg(windows)]
-use windows::Win32::Foundation::{HANDLE};
+use windows::Win32::Foundation::HANDLE;
 #[cfg(windows)]
-use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 #[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 #[cfg(windows)]
 use windows::Win32::UI::Shell::ShellExecuteW;
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -25,7 +25,7 @@ pub fn is_elevated() -> bool {
 
         let mut elevation = TOKEN_ELEVATION::default();
         let mut return_length = 0u32;
-        
+
         let result = GetTokenInformation(
             token_handle,
             TokenElevation,
@@ -35,7 +35,7 @@ pub fn is_elevated() -> bool {
         );
 
         let _ = windows::Win32::Foundation::CloseHandle(token_handle);
-        
+
         result.is_ok() && elevation.TokenIsElevated != 0
     }
 }
@@ -47,9 +47,10 @@ pub fn is_elevated() -> bool {
 
 #[cfg(windows)]
 pub fn reexecute_elevated(args: &[String]) -> ! {
-    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("rustwintool.exe"));
+    let exe =
+        std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("rustwintool.exe"));
     let exe_str = exe.to_string_lossy().to_string();
-    
+
     let mut params = String::new();
     for arg in args.iter().skip(1) {
         params.push_str(arg);
@@ -70,7 +71,7 @@ pub fn reexecute_elevated(args: &[String]) -> ! {
             SW_SHOWNORMAL,
         );
     }
-    
+
     std::process::exit(0);
 }
 

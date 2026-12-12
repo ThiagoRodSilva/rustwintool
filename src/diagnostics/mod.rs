@@ -52,7 +52,10 @@ pub trait Check: Send + Sync {
 mod checks;
 pub use checks::*;
 
-fn run_powershell_lines(runner: &dyn CommandRunner, command: &str) -> Result<Vec<String>, DiagnosticError> {
+fn run_powershell_lines(
+    runner: &dyn CommandRunner,
+    command: &str,
+) -> Result<Vec<String>, DiagnosticError> {
     let mut lines = Vec::new();
     let _result = runner.run_captured(command, 60, &mut |line| {
         lines.push(line.to_string());

@@ -46,7 +46,11 @@ pub trait Repair: Send + Sync {
     fn requires_restore_point(&self) -> bool;
     fn applies_to(&self, findings: &[Finding]) -> bool;
     fn dry_run_plan(&self, findings: &[Finding]) -> Vec<String>;
-    fn execute(&self, executor: &dyn CommandExecutor, findings: &[Finding]) -> Result<RepairOutcome, RepairError>;
+    fn execute(
+        &self,
+        executor: &dyn CommandExecutor,
+        findings: &[Finding],
+    ) -> Result<RepairOutcome, RepairError>;
 }
 
 mod implementations;
@@ -57,7 +61,8 @@ fn has_finding_code(findings: &[Finding], prefix: &str) -> bool {
 }
 
 fn get_finding_codes(findings: &[Finding], prefix: &str) -> Vec<String> {
-    findings.iter()
+    findings
+        .iter()
         .filter(|f| f.code.starts_with(prefix))
         .map(|f| f.code.clone())
         .collect()

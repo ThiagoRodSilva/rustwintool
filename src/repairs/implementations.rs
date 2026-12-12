@@ -31,14 +31,24 @@ impl Repair for StartStoppedServicesRepair {
 
     fn dry_run_plan(&self, findings: &[Finding]) -> Vec<String> {
         let services = get_finding_codes(findings, "service:stopped:");
-        services.iter()
-            .map(|code| format!("Start-Service {}", code.strip_prefix("service:stopped:").unwrap()))
+        services
+            .iter()
+            .map(|code| {
+                format!(
+                    "Start-Service {}",
+                    code.strip_prefix("service:stopped:").unwrap()
+                )
+            })
             .collect()
     }
 
-    fn execute(&self, executor: &dyn CommandExecutor, findings: &[Finding]) -> Result<RepairOutcome, RepairError> {
+    fn execute(
+        &self,
+        executor: &dyn CommandExecutor,
+        findings: &[Finding],
+    ) -> Result<RepairOutcome, RepairError> {
         let services = get_finding_codes(findings, "service:stopped:");
-        
+
         if services.is_empty() {
             return Ok(RepairOutcome {
                 status: RepairStatus::AlreadyHealthy,
@@ -47,8 +57,14 @@ impl Repair for StartStoppedServicesRepair {
             });
         }
 
-        let commands: Vec<String> = services.iter()
-            .map(|code| format!("Start-Service {}", code.strip_prefix("service:stopped:").unwrap()))
+        let commands: Vec<String> = services
+            .iter()
+            .map(|code| {
+                format!(
+                    "Start-Service {}",
+                    code.strip_prefix("service:stopped:").unwrap()
+                )
+            })
             .collect();
 
         let cmd_refs: Vec<&str> = commands.iter().map(|s| s.as_str()).collect();
@@ -93,7 +109,11 @@ impl Repair for ReenumeratePnpDevicesRepair {
         vec!["pnputil /scan-devices".to_string()]
     }
 
-    fn execute(&self, executor: &dyn CommandExecutor, findings: &[Finding]) -> Result<RepairOutcome, RepairError> {
+    fn execute(
+        &self,
+        executor: &dyn CommandExecutor,
+        findings: &[Finding],
+    ) -> Result<RepairOutcome, RepairError> {
         if !self.applies_to(findings) {
             return Ok(RepairOutcome {
                 status: RepairStatus::AlreadyHealthy,
@@ -136,7 +156,8 @@ impl Repair for SystemIntegrityRepair {
     }
 
     fn applies_to(&self, findings: &[Finding]) -> bool {
-        has_finding_code(findings, "dism:repairable") || has_finding_code(findings, "sfc:corruption_detected")
+        has_finding_code(findings, "dism:repairable")
+            || has_finding_code(findings, "sfc:corruption_detected")
     }
 
     fn dry_run_plan(&self, findings: &[Finding]) -> Vec<String> {
@@ -144,13 +165,19 @@ impl Repair for SystemIntegrityRepair {
         if has_finding_code(findings, "dism:repairable") {
             plan.push("dism /online /cleanup-image /restorehealth".to_string());
         }
-        if has_finding_code(findings, "sfc:corruption_detected") || has_finding_code(findings, "dism:repairable") {
+        if has_finding_code(findings, "sfc:corruption_detected")
+            || has_finding_code(findings, "dism:repairable")
+        {
             plan.push("sfc /scannow".to_string());
         }
         plan
     }
 
-    fn execute(&self, executor: &dyn CommandExecutor, findings: &[Finding]) -> Result<RepairOutcome, RepairError> {
+    fn execute(
+        &self,
+        executor: &dyn CommandExecutor,
+        findings: &[Finding],
+    ) -> Result<RepairOutcome, RepairError> {
         if !self.applies_to(findings) {
             return Ok(RepairOutcome {
                 status: RepairStatus::AlreadyHealthy,
@@ -166,7 +193,9 @@ impl Repair for SystemIntegrityRepair {
             commands.push("dism /online /cleanup-image /restorehealth");
         }
 
-        if has_finding_code(findings, "sfc:corruption_detected") || has_finding_code(findings, "dism:repairable") {
+        if has_finding_code(findings, "sfc:corruption_detected")
+            || has_finding_code(findings, "dism:repairable")
+        {
             commands.push("sfc /scannow");
             requires_reboot = true;
         }
@@ -206,28 +235,34 @@ impl Repair for NetworkEscalatedRepair {
     }
 
     fn applies_to(&self, findings: &[Finding]) -> bool {
-        has_finding_code(findings, "network:dns_failure") ||
-        has_finding_code(findings, "network:socket_failure") ||
-        has_finding_code(findings, "network:connectivity_failure") ||
-        has_finding_code(findings, "network:adapter_down:")
+        has_finding_code(findings, "network:dns_failure")
+            || has_finding_code(findings, "network:socket_failure")
+            || has_finding_code(findings, "network:connectivity_failure")
+            || has_finding_code(findings, "network:adapter_down:")
     }
 
     fn dry_run_plan(&self, findings: &[Finding]) -> Vec<String> {
         let mut plan = Vec::new();
-        
+
         if has_finding_code(findings, "network:dns_failure") {
             plan.push("ipconfig /flushdns".to_string());
         }
-        
-        if has_finding_code(findings, "network:socket_failure") || has_finding_code(findings, "network:connectivity_failure") {
+
+        if has_finding_code(findings, "network:socket_failure")
+            || has_finding_code(findings, "network:connectivity_failure")
+        {
             plan.push("netsh winsock reset".to_string());
             plan.push("netsh int ip reset".to_string());
         }
-        
+
         plan
     }
 
-    fn execute(&self, executor: &dyn CommandExecutor, findings: &[Finding]) -> Result<RepairOutcome, RepairError> {
+    fn execute(
+        &self,
+        executor: &dyn CommandExecutor,
+        findings: &[Finding],
+    ) -> Result<RepairOutcome, RepairError> {
         if !self.applies_to(findings) {
             return Ok(RepairOutcome {
                 status: RepairStatus::AlreadyHealthy,
@@ -243,7 +278,9 @@ impl Repair for NetworkEscalatedRepair {
             commands.push("ipconfig /flushdns");
         }
 
-        if has_finding_code(findings, "network:socket_failure") || has_finding_code(findings, "network:connectivity_failure") {
+        if has_finding_code(findings, "network:socket_failure")
+            || has_finding_code(findings, "network:connectivity_failure")
+        {
             commands.push("netsh winsock reset");
             commands.push("netsh int ip reset");
             requires_reboot = true;
@@ -284,7 +321,8 @@ impl Repair for DiskChkdskScanRepair {
     }
 
     fn applies_to(&self, findings: &[Finding]) -> bool {
-        has_finding_code(findings, "disk:dirty_bit:") && !has_finding_code(findings, "disk:unhealthy:")
+        has_finding_code(findings, "disk:dirty_bit:")
+            && !has_finding_code(findings, "disk:unhealthy:")
     }
 
     fn dry_run_plan(&self, findings: &[Finding]) -> Vec<String> {
@@ -295,7 +333,11 @@ impl Repair for DiskChkdskScanRepair {
         }
     }
 
-    fn execute(&self, executor: &dyn CommandExecutor, findings: &[Finding]) -> Result<RepairOutcome, RepairError> {
+    fn execute(
+        &self,
+        executor: &dyn CommandExecutor,
+        findings: &[Finding],
+    ) -> Result<RepairOutcome, RepairError> {
         if has_finding_code(findings, "disk:unhealthy:") {
             return Ok(RepairOutcome {
                 status: RepairStatus::AlreadyHealthy,

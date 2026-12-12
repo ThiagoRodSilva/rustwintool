@@ -1,9 +1,18 @@
-use rustwintool::diagnostics::{Check, DiagnosticError, DiagnosticResult, Finding, Severity, SymptomCategory, EventLogCheck, DiskHealthCheck, StoppedServicesCheck, DriverErrorCheck, SystemIntegrityCheck, NetworkHealthCheck};
+use rustwintool::diagnostics::{
+    Check, DiagnosticError, DiagnosticResult, DiskHealthCheck, DriverErrorCheck, EventLogCheck,
+    Finding, NetworkHealthCheck, Severity, StoppedServicesCheck, SymptomCategory,
+    SystemIntegrityCheck,
+};
 use rustwintool::services::test_utils::MockRunner;
 use rustwintool::services::{CommandResult, CommandRunner};
 use std::sync::Arc;
 
-fn mock_runner_with_output(command: &str, stdout: &str, stderr: &str, exit_code: i32) -> Arc<MockRunner> {
+fn mock_runner_with_output(
+    command: &str,
+    stdout: &str,
+    stderr: &str,
+    exit_code: i32,
+) -> Arc<MockRunner> {
     let runner = MockRunner::new();
     let result = CommandResult {
         exit_code,
@@ -18,11 +27,12 @@ fn test_event_log_check_parses_critical_events() {
     // Use recent timestamps (within last day) to test the "recent" classification
     let recent_time = chrono::Utc::now() - chrono::Duration::hours(12);
     let recent_time_str = recent_time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    
+
     let older_time = chrono::Utc::now() - chrono::Duration::days(3);
     let older_time_str = older_time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    
-    let json_output = format!(r#"[
+
+    let json_output = format!(
+        r#"[
         {{
             "Id": 1001,
             "Level": 1,
@@ -41,25 +51,33 @@ fn test_event_log_check_parses_critical_events() {
             "LogName": "System",
             "ProviderName": "Service Control Manager"
         }}
-    ]"#, recent_time_str, older_time_str);
+    ]"#,
+        recent_time_str, older_time_str
+    );
 
     let runner = mock_runner_with_output(
         "Get-WinEvent -LogName System,Application -MaxEvents 1000 | Where-Object {$_.Level -le 2 -and $_.TimeCreated -gt (Get-Date).AddDays(-7)} | Select-Object Id,Level,LevelDisplayName,Message,TimeCreated,LogName,ProviderName | ConvertTo-Json -Depth 3",
         &json_output,
         "",
-        0
+        0,
     );
 
     let check = EventLogCheck;
     let findings = check.run(&*runner).expect("Check should succeed");
 
     assert_eq!(findings.len(), 2);
-    
-    let critical = findings.iter().find(|f| f.severity == Severity::Critical).expect("Should have critical finding");
+
+    let critical = findings
+        .iter()
+        .find(|f| f.severity == Severity::Critical)
+        .expect("Should have critical finding");
     assert!(critical.code.starts_with("event:error:recent:"));
     assert!(critical.message.contains("Kernel-Power"));
-    
-    let error = findings.iter().find(|f| f.severity == Severity::Warning).expect("Should have warning finding");
+
+    let error = findings
+        .iter()
+        .find(|f| f.severity == Severity::Warning)
+        .expect("Should have warning finding");
     assert!(error.code.starts_with("event:error:"));
     assert!(error.message.contains("Service Control Manager"));
 }
@@ -75,7 +93,7 @@ fn test_disk_health_check_detects_unhealthy() {
             "Size": 1000000000000
         }
     ]"#;
-    
+
     let reliability_json = r#"[
         {
             "DeviceId": "\\\\?\\scsi#disk&ven_samsung#0001",
@@ -96,14 +114,26 @@ fn test_disk_health_check_detects_unhealthy() {
     );
     runner.with_result(
         "fsutil dirty query C:",
-        CommandResult { exit_code: 0, stdout: "Volume C: is dirty".to_string(), stderr: String::new() }
+        CommandResult {
+            exit_code: 0,
+            stdout: "Volume C: is dirty".to_string(),
+            stderr: String::new(),
+        },
     );
 
     let check = DiskHealthCheck;
     let findings = check.run(&*runner).expect("Check should succeed");
 
-    assert!(findings.iter().any(|f| f.code.starts_with("disk:unhealthy:")));
-    assert!(findings.iter().any(|f| f.code.starts_with("disk:reliability_errors:")));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.code.starts_with("disk:unhealthy:"))
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.code.starts_with("disk:reliability_errors:"))
+    );
     assert!(findings.iter().any(|f| f.code == "disk:dirty_bit:C:"));
 }
 
@@ -128,14 +158,18 @@ fn test_stopped_services_check_detects_stopped() {
         "Get-Service wuauserv,bits,cryptsvc,Dnscache,Dhcp,EventLog | Where-Object {$_.StartType -eq 'Automatic' -and $_.Status -ne 'Running'} | Select-Object Name,DisplayName,Status,StartType | ConvertTo-Json -Depth 3",
         json_output,
         "",
-        0
+        0,
     );
 
     let check = StoppedServicesCheck;
     let findings = check.run(&*runner).expect("Check should succeed");
 
     assert_eq!(findings.len(), 2);
-    assert!(findings.iter().any(|f| f.code == "service:stopped:wuauserv"));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.code == "service:stopped:wuauserv")
+    );
     assert!(findings.iter().any(|f| f.code == "service:stopped:bits"));
 }
 
@@ -154,7 +188,7 @@ fn test_driver_error_check_detects_errors() {
         "Get-PnpDevice -Status Error | Select-Object FriendlyName,InstanceId,Status,Class | ConvertTo-Json -Depth 3",
         json_output,
         "",
-        0
+        0,
     );
 
     let check = DriverErrorCheck;
@@ -168,16 +202,25 @@ fn test_driver_error_check_detects_errors() {
 #[test]
 fn test_system_integrity_check_detects_dism_repairable() {
     let dism_output = "The component store is repairable.\nThe operation completed successfully.";
-    let sfc_output = "Windows Resource Protection found corrupt files but was unable to fix some of them.";
+    let sfc_output =
+        "Windows Resource Protection found corrupt files but was unable to fix some of them.";
 
     let runner = MockRunner::new();
     runner.with_result(
         "dism /online /cleanup-image /checkhealth",
-        CommandResult { exit_code: 0, stdout: dism_output.to_string(), stderr: String::new() }
+        CommandResult {
+            exit_code: 0,
+            stdout: dism_output.to_string(),
+            stderr: String::new(),
+        },
     );
     runner.with_result(
         "sfc /verifyonly",
-        CommandResult { exit_code: 0, stdout: sfc_output.to_string(), stderr: String::new() }
+        CommandResult {
+            exit_code: 0,
+            stdout: sfc_output.to_string(),
+            stderr: String::new(),
+        },
     );
 
     let check = SystemIntegrityCheck;
@@ -205,22 +248,42 @@ fn test_network_health_check_detects_failures() {
     );
     runner.with_result(
         "Resolve-DnsName example.com -ErrorAction SilentlyContinue",
-        CommandResult { exit_code: 1, stdout: String::new(), stderr: "Error".to_string() }
+        CommandResult {
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: "Error".to_string(),
+        },
     );
     runner.with_result(
         "Test-NetConnection -ComputerName 8.8.8.8 -Port 53 -InformationLevel Quiet",
-        CommandResult { exit_code: 0, stdout: "False".to_string(), stderr: String::new() }
+        CommandResult {
+            exit_code: 0,
+            stdout: "False".to_string(),
+            stderr: String::new(),
+        },
     );
     runner.with_result(
         "Test-NetConnection -ComputerName localhost -Port 135 -InformationLevel Quiet",
-        CommandResult { exit_code: 0, stdout: "False".to_string(), stderr: String::new() }
+        CommandResult {
+            exit_code: 0,
+            stdout: "False".to_string(),
+            stderr: String::new(),
+        },
     );
 
     let check = NetworkHealthCheck;
     let findings = check.run(&*runner).expect("Check should succeed");
 
-    assert!(findings.iter().any(|f| f.code.starts_with("network:adapter_down:")));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.code.starts_with("network:adapter_down:"))
+    );
     assert!(findings.iter().any(|f| f.code == "network:dns_failure"));
-    assert!(findings.iter().any(|f| f.code == "network:connectivity_failure"));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.code == "network:connectivity_failure")
+    );
     assert!(findings.iter().any(|f| f.code == "network:socket_failure"));
 }

@@ -1,3 +1,4 @@
+use crate::backup::BackupStats;
 use crate::diagnostics::Finding;
 use crate::repairs::RepairOutcome;
 use chrono::{DateTime, Utc};
@@ -44,17 +45,17 @@ fn ensure_log_file() -> std::io::Result<BufWriter<std::fs::File>> {
 
 pub fn log_audit(entry: AuditLogEntry) -> Result<(), std::io::Error> {
     let mut writer_guard = LOG_WRITER.lock().unwrap();
-    
+
     if writer_guard.is_none() {
         *writer_guard = Some(ensure_log_file()?);
     }
-    
+
     if let Some(writer) = writer_guard.as_mut() {
         let json = serde_json::to_string(&entry)?;
         writeln!(writer, "{}", json)?;
         writer.flush()?;
     }
-    
+
     Ok(())
 }
 
@@ -69,7 +70,11 @@ pub fn log_diagnostic_start(check_id: &str, dry_run: bool) -> Result<(), std::io
     })
 }
 
-pub fn log_diagnostic_complete(check_id: &str, findings: &[Finding], dry_run: bool) -> Result<(), std::io::Error> {
+pub fn log_diagnostic_complete(
+    check_id: &str,
+    findings: &[Finding],
+    dry_run: bool,
+) -> Result<(), std::io::Error> {
     log_audit(AuditLogEntry {
         timestamp: Utc::now(),
         action: "diagnose_complete".to_string(),
@@ -80,10 +85,20 @@ pub fn log_diagnostic_complete(check_id: &str, findings: &[Finding], dry_run: bo
     })
 }
 
-pub fn log_repair_plan(repair_id: &str, findings: &[Finding], plan: &[String], dry_run: bool) -> Result<(), std::io::Error> {
+pub fn log_repair_plan(
+    repair_id: &str,
+    findings: &[Finding],
+    plan: &[String],
+    dry_run: bool,
+) -> Result<(), std::io::Error> {
     log_audit(AuditLogEntry {
         timestamp: Utc::now(),
-        action: if dry_run { "repair_plan_dry_run" } else { "repair_plan" }.to_string(),
+        action: if dry_run {
+            "repair_plan_dry_run"
+        } else {
+            "repair_plan"
+        }
+        .to_string(),
         check_or_repair_id: Some(repair_id.to_string()),
         findings_codes: findings.iter().map(|f| f.code.clone()).collect(),
         outcome: Some(plan.join("; ")),
@@ -91,13 +106,26 @@ pub fn log_repair_plan(repair_id: &str, findings: &[Finding], plan: &[String], d
     })
 }
 
-pub fn log_repair_executed(repair_id: &str, findings: &[Finding], outcome: &RepairOutcome, dry_run: bool) -> Result<(), std::io::Error> {
+pub fn log_repair_executed(
+    repair_id: &str,
+    findings: &[Finding],
+    outcome: &RepairOutcome,
+    dry_run: bool,
+) -> Result<(), std::io::Error> {
     log_audit(AuditLogEntry {
         timestamp: Utc::now(),
-        action: if dry_run { "repair_executed_dry_run" } else { "repair_executed" }.to_string(),
+        action: if dry_run {
+            "repair_executed_dry_run"
+        } else {
+            "repair_executed"
+        }
+        .to_string(),
         check_or_repair_id: Some(repair_id.to_string()),
         findings_codes: findings.iter().map(|f| f.code.clone()).collect(),
-        outcome: Some(format!("{:?}: {} (reboot: {})", outcome.status, outcome.message, outcome.requires_reboot)),
+        outcome: Some(format!(
+            "{:?}: {} (reboot: {})",
+            outcome.status, outcome.message, outcome.requires_reboot
+        )),
         dry_run,
     })
 }
@@ -110,5 +138,23 @@ pub fn log_restore_point_created(success: bool) -> Result<(), std::io::Error> {
         findings_codes: Vec::new(),
         outcome: Some(if success { "created" } else { "failed" }.to_string()),
         dry_run: false,
+    })
+}
+
+pub fn log_backup_complete(
+    drive_letter: &str,
+    stats: &BackupStats,
+    dry_run: bool,
+) -> Result<(), std::io::Error> {
+    log_audit(AuditLogEntry {
+        timestamp: Utc::now(),
+        action: "backup_complete".to_string(),
+        check_or_repair_id: Some(format!("backup:{}", drive_letter)),
+        findings_codes: Vec::new(),
+        outcome: Some(format!(
+            "copied={}, skipped={}, failed={}, bytes={}",
+            stats.copied_files, stats.skipped_unchanged, stats.failed_files, stats.copied_bytes
+        )),
+        dry_run,
     })
 }
