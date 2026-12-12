@@ -226,11 +226,9 @@ fn copy_file_with_verification(
     stats: &mut BackupStats,
     backup_root: &Path,
 ) -> Result<(), std::io::Error> {
-    let src_meta = fs::metadata(src)?;
-
-    // Skip symlinks and junctions to avoid infinite loops
-    let file_type = fs::symlink_metadata(src)?.file_type();
-    if file_type.is_symlink() {
+    // Symlink checado antes de `metadata`, que segue o link: um symlink
+    // quebrado faria o `?` abaixo propagar e abortar o backup inteiro.
+    if fs::symlink_metadata(src)?.file_type().is_symlink() {
         stats.failed_files += 1;
         let _ = write_backup_log(
             backup_root,
@@ -238,6 +236,8 @@ fn copy_file_with_verification(
         );
         return Ok(());
     }
+
+    let src_meta = fs::metadata(src)?;
 
     // Check if destination exists and is identical (idempotency)
     if dst.exists()
@@ -320,6 +320,9 @@ pub fn copy_tree_contents(
                 if let Ok(meta) = fs::metadata(entry.path()) {
                     stats.copied_bytes += meta.len();
                 }
+            } else if entry.file_type().is_symlink() {
+                // Espelha a cópia real: symlinks são ignorados e contados.
+                stats.failed_files += 1;
             }
         }
         return Ok(());
@@ -334,7 +337,10 @@ pub fn copy_tree_contents(
         if is_ignored_path(&rel_path, ignored) {
             continue;
         }
-        if entry.file_type().is_file() {
+        // `!is_dir()` (e não `is_file()`) deixa symlinks chegarem a
+        // `copy_file_with_verification`, que os conta em `failed_files` e
+        // registra o log; com `is_file()` eles eram ignorados em silêncio.
+        if !entry.file_type().is_dir() {
             let dst_path = dst_folder.join(&rel_path);
             copy_file_with_verification(entry.path(), &dst_path, stats, backup_root)?;
         }
