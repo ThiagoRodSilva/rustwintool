@@ -1,6 +1,6 @@
 use rustwintool::ui::ui_main;
 use rustwintool::{
-    backup::{BackupConfig, UsbDrive, detect_usb_drives, run_full_backup},
+    backup::{BackupConfig, UsbDrive, detect_usb_drives, resolve_drive, run_full_backup},
     elevation,
     engine::DiagnosticEngine,
     logging::log_backup_complete,
@@ -126,7 +126,7 @@ fn print_help() {
     println!("  -v, --verbose        Saida detalhada");
     println!();
     println!("Opcoes de backup:");
-    println!("  --backup-drive <letra>  Especifica drive USB (ex: E:) para backup nao-interativo");
+    println!("  --backup-drive <letra>  Especifica o drive de backup (ex: E:), USB ou não");
     println!("  --no-programs           Nao inventaria programas instalados (Registro)");
     println!("  --no-winget             Nao executa a exportacao do winget");
     println!("  --portable-dir <pasta>  Pasta de aplicativos portateis (repetivel)");
@@ -454,42 +454,30 @@ fn run_backup_cli(cli: &CliArgs) {
         }
     };
 
-    if drives.is_empty() {
-        eprintln!("Nenhum drive USB detectado. Conecte um HD externo e tente novamente.");
-        std::process::exit(1);
-    }
-
     let selected_drive = if let Some(drive_letter) = &cli.backup_drive {
-        let letter = drive_letter.trim_end_matches(':').to_uppercase();
-        drives
-            .iter()
-            .find(|d| d.letter.eq_ignore_ascii_case(&letter))
+        resolve_drive(&runner, drive_letter, &drives)
     } else {
-        // Interactive selection
-        println!("Drives USB detectados:");
-        for (i, drive) in drives.iter().enumerate() {
-            println!(
-                "  {} - {} ({}:) - {:.1} GB livres",
-                i + 1,
-                drive.label,
-                drive.letter,
-                drive.free_gb
-            );
+        // Interactive selection: número da lista ou letra digitada
+        if drives.is_empty() {
+            println!("Nenhum drive USB detectado; digite a letra do drive de destino.");
+        } else {
+            println!("Drives USB detectados:");
+            for (i, drive) in drives.iter().enumerate() {
+                println!(
+                    "  {} - {} ({}:) - {:.1} GB livres",
+                    i + 1,
+                    drive.label,
+                    drive.letter,
+                    drive.free_gb
+                );
+            }
         }
-        println!("\nEscolha o drive (1-{}): ", drives.len());
+        println!("\nEscolha o drive pelo número ou digite a letra (ex: D:): ");
         let mut input = String::new();
         std::io::stdin()
             .read_line(&mut input)
             .expect("Erro ao ler entrada");
-        let input = input.trim();
-        let choice: usize = match input.parse() {
-            Ok(n) if n >= 1 && n <= drives.len() => n,
-            _ => {
-                eprintln!("Opção inválida.");
-                std::process::exit(1);
-            }
-        };
-        Some(&drives[choice - 1])
+        resolve_drive(&runner, &input, &drives)
     };
 
     let drive = match selected_drive {
@@ -497,7 +485,7 @@ fn run_backup_cli(cli: &CliArgs) {
         None => {
             eprintln!(
                 "Drive não encontrado: {}",
-                cli.backup_drive.as_ref().unwrap()
+                cli.backup_drive.as_deref().unwrap_or("entrada inválida")
             );
             std::process::exit(1);
         }
@@ -523,7 +511,7 @@ fn run_backup_cli(cli: &CliArgs) {
     };
 
     if cli.dry_run {
-        print_backup_preview(&config, drive, &runner);
+        print_backup_preview(&config, &drive, &runner);
     }
 
     println!("\nDrive selecionado: {} ({})", drive.label, drive.letter);
@@ -534,7 +522,7 @@ fn run_backup_cli(cli: &CliArgs) {
     );
 
     let start = std::time::Instant::now();
-    match run_full_backup(&runner, drive, &config) {
+    match run_full_backup(&runner, &drive, &config) {
         Ok(stats) => {
             let duration = start.elapsed();
             println!(

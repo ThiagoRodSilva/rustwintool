@@ -1,4 +1,4 @@
-use crate::backup::{BackupConfig, detect_usb_drives, run_full_backup};
+use crate::backup::{BackupConfig, detect_usb_drives, resolve_drive, run_full_backup};
 use crate::logging::log_backup_complete;
 use crate::services::{
     CommandExecutor, RealExecutor, comands, execute, seq_execute, shutdown_if_enabled,
@@ -191,26 +191,23 @@ fn run_backup_interactive<E: CommandExecutor>(_executor: &E) {
     }
 
     println!(
-        "\nEscolha o drive (1-{}) ou 0 para cancelar: ",
+        "\nEscolha o drive (1-{}) ou digite a letra (ex: D:) ou 0 para cancelar: ",
         drives.len()
     );
     let mut input = String::new();
     io::stdin()
         .read_line(&mut input)
         .expect("Erro ao ler entrada");
-    let input = input.trim();
 
-    let choice: usize = match input.parse() {
-        Ok(n) if n >= 1 && n <= drives.len() => n,
-        _ => {
+    let selected_drive = match resolve_drive(&runner, &input, &drives) {
+        Some(d) => d,
+        None => {
             println!("Opção inválida ou cancelado.");
             println!("\nPressione Enter para continuar...");
             let _ = std::io::stdin().read_line(&mut String::new());
             return;
         }
     };
-
-    let selected_drive = &drives[choice - 1];
     let username = std::env::var("USERNAME").unwrap_or_else(|_| "User".to_string());
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
     let backup_path = format!(
@@ -256,7 +253,7 @@ fn run_backup_interactive<E: CommandExecutor>(_executor: &E) {
     );
     let start = std::time::Instant::now();
 
-    match run_full_backup(&runner, selected_drive, &config) {
+    match run_full_backup(&runner, &selected_drive, &config) {
         Ok(stats) => {
             let duration = start.elapsed();
             println!(

@@ -151,11 +151,12 @@ pub fn detect_usb_drives(runner: &dyn CommandRunner) -> Result<Vec<UsbDrive>, st
         lines.push(line.to_string());
     })?;
 
-    let output = lines.join("\n");
-    if output.trim().is_empty() {
-        return Ok(Vec::new());
-    }
+    Ok(parse_volumes(&lines.join("\n")))
+}
 
+/// Converte a saída JSON de Get-Volume em drives. Aceita objeto único ou array:
+/// com um só volume o PowerShell serializa um objeto, não uma lista.
+fn parse_volumes(output: &str) -> Vec<UsbDrive> {
     #[derive(Deserialize)]
     struct VolumeEntry {
         #[serde(rename = "DriveLetter")]
@@ -166,29 +167,76 @@ pub fn detect_usb_drives(runner: &dyn CommandRunner) -> Result<Vec<UsbDrive>, st
         size_remaining: u64,
     }
 
-    let volumes: Vec<VolumeEntry> = serde_json::from_str(&output).unwrap_or_else(|_| {
-        output
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    });
-
-    let mut drives = Vec::new();
-    for vol in volumes {
-        if let Some(letter) = vol.drive_letter {
-            let label = vol
-                .file_system_label
-                .unwrap_or_else(|| "Sem Rótulo".to_string());
-            let free_gb = vol.size_remaining as f64 / (1024.0 * 1024.0 * 1024.0);
-            drives.push(UsbDrive {
-                letter,
-                label,
-                free_gb,
-            });
-        }
+    if output.trim().is_empty() {
+        return Vec::new();
     }
 
-    Ok(drives)
+    let volumes: Vec<VolumeEntry> = serde_json::from_str(output)
+        .or_else(|_| serde_json::from_str::<VolumeEntry>(output).map(|v| vec![v]))
+        .unwrap_or_else(|_| {
+            output
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        });
+
+    volumes
+        .into_iter()
+        .filter_map(|vol| {
+            let letter = vol.drive_letter?;
+            Some(UsbDrive {
+                letter,
+                label: vol
+                    .file_system_label
+                    .unwrap_or_else(|| "Sem Rótulo".to_string()),
+                free_gb: vol.size_remaining as f64 / (1024.0 * 1024.0 * 1024.0),
+            })
+        })
+        .collect()
+}
+
+/// "d", "D:", " d " -> "D". None se não for exatamente uma letra A-Z.
+/// Valida antes de interpolar na linha de comando do PowerShell.
+fn normalize_letter(input: &str) -> Option<String> {
+    let letter = input.trim().trim_end_matches(':').to_uppercase();
+    let mut chars = letter.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => Some(letter),
+        _ => None,
+    }
+}
+
+/// Busca um drive por letra em qualquer barramento (USB, SATA, NVMe, cartão).
+fn find_drive_by_letter(runner: &dyn CommandRunner, input: &str) -> Option<UsbDrive> {
+    let letter = normalize_letter(input)?;
+    let command = format!(
+        "Get-Volume -DriveLetter '{}' | Where-Object {{ $_.DriveLetter }} | Select-Object DriveLetter, FileSystemLabel, SizeRemaining | ConvertTo-Json -Depth 3",
+        letter
+    );
+    let mut lines = Vec::new();
+    runner
+        .run_captured(&command, 10, &mut |line| lines.push(line.to_string()))
+        .ok()?;
+    parse_volumes(&lines.join("\n")).into_iter().next()
+}
+
+/// Resolve a escolha do usuário: número da lista (1-N) ou letra digitada (ex: D:).
+/// None = cancelado (0), entrada inválida ou drive inexistente.
+pub fn resolve_drive(
+    runner: &dyn CommandRunner,
+    input: &str,
+    drives: &[UsbDrive],
+) -> Option<UsbDrive> {
+    let input = input.trim();
+    if let Ok(n) = input.parse::<usize>() {
+        if n >= 1 && n <= drives.len() {
+            return Some(drives[n - 1].clone());
+        }
+        if n == 0 {
+            return None;
+        }
+    }
+    find_drive_by_letter(runner, input)
 }
 
 fn get_user_profile_path() -> PathBuf {
@@ -763,6 +811,43 @@ mod tests {
 
         let drives = detect_usb_drives(&*runner).expect("Should return empty");
         assert!(drives.is_empty());
+    }
+
+    #[test]
+    fn test_resolve_drive_list_choice_runs_no_command() {
+        let runner = mock_runner_with_usb_drives();
+        let drives = detect_usb_drives(&*runner).expect("Should detect drives");
+        let calls_before = runner.calls.lock().unwrap().len();
+
+        let drive = resolve_drive(&*runner, "2", &drives).expect("List choice");
+        assert_eq!(drive.letter, "F");
+        assert_eq!(runner.calls.lock().unwrap().len(), calls_before);
+    }
+
+    #[test]
+    fn test_resolve_drive_by_typed_letter() {
+        let runner = MockRunner::new();
+        runner.with_result(
+            "Get-Volume -DriveLetter 'D' | Where-Object { $_.DriveLetter } | Select-Object DriveLetter, FileSystemLabel, SizeRemaining | ConvertTo-Json -Depth 3",
+            CommandResult {
+                exit_code: 0,
+                stdout: r#"{"DriveLetter":"D","FileSystemLabel":"Dados","SizeRemaining":53687091200}"#.to_string(),
+                stderr: String::new(),
+            },
+        );
+
+        let drive = resolve_drive(&*runner, "d:", &[]).expect("Typed letter");
+        assert_eq!(drive.letter, "D");
+        assert_eq!(drive.label, "Dados");
+        assert!((drive.free_gb - 50.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn test_resolve_drive_rejects_non_letter_input() {
+        let runner = MockRunner::new();
+        assert!(resolve_drive(&*runner, "D' ; rm -r", &[]).is_none());
+        assert!(resolve_drive(&*runner, "0", &[]).is_none());
+        assert!(runner.calls.lock().unwrap().is_empty());
     }
 
     #[test]
