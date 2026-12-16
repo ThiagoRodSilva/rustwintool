@@ -2,9 +2,12 @@ use crate::programs;
 use crate::services::CommandRunner;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsbDrive {
@@ -268,39 +271,42 @@ fn write_backup_log(backup_root: &Path, message: &str) -> Result<(), std::io::Er
     Ok(())
 }
 
+/// Copia um arquivo e devolve o stats local + linha de log (se houver falha
+/// ou skip) para o chamador agregar fora da thread de cópia.
 fn copy_file_with_verification(
     src: &Path,
     dst: &Path,
-    stats: &mut BackupStats,
-    backup_root: &Path,
-) -> Result<(), std::io::Error> {
+    created_dirs: &mut HashSet<PathBuf>,
+) -> Result<(BackupStats, Option<String>), std::io::Error> {
+    let mut stats = BackupStats::default();
+
     // Symlink checado antes de `metadata`, que segue o link: um symlink
     // quebrado faria o `?` abaixo propagar e abortar o backup inteiro.
-    if fs::symlink_metadata(src)?.file_type().is_symlink() {
-        stats.failed_files += 1;
-        let _ = write_backup_log(
-            backup_root,
-            &format!("IGNORADO (symlink): {}", src.display()),
-        );
-        return Ok(());
+    let src_meta = fs::symlink_metadata(src)?;
+    if src_meta.file_type().is_symlink() {
+        stats.failed_files = 1;
+        return Ok((
+            stats,
+            Some(format!("IGNORADO (symlink): {}", src.display())),
+        ));
     }
 
-    let src_meta = fs::metadata(src)?;
-
     // Check if destination exists and is identical (idempotency)
-    if dst.exists()
-        && let Ok(dst_meta) = fs::metadata(dst)
+    if let Ok(dst_meta) = fs::metadata(dst)
         && src_meta.len() == dst_meta.len()
         && let (Ok(src_modified), Ok(dst_modified)) = (src_meta.modified(), dst_meta.modified())
         && src_modified == dst_modified
     {
-        stats.skipped_unchanged += 1;
-        return Ok(());
+        stats.skipped_unchanged = 1;
+        return Ok((stats, None));
     }
 
-    // Create parent directories if needed
-    if let Some(parent) = dst.parent() {
+    // Create parent directories if needed (cache evita syscalls por arquivo)
+    if let Some(parent) = dst.parent()
+        && !created_dirs.contains(parent)
+    {
         fs::create_dir_all(parent)?;
+        created_dirs.insert(parent.to_path_buf());
     }
 
     // Copy the file
@@ -310,27 +316,27 @@ fn copy_file_with_verification(
             if let Ok(dst_meta) = fs::metadata(dst)
                 && dst_meta.len() == src_meta.len()
             {
-                stats.copied_files += 1;
-                stats.copied_bytes += bytes_copied;
-                return Ok(());
+                stats.copied_files = 1;
+                stats.copied_bytes = bytes_copied;
+                return Ok((stats, None));
             }
             // If verification fails, count as failed
-            stats.failed_files += 1;
-            let _ = write_backup_log(
-                backup_root,
-                &format!("FALHA VERIFICAÇÃO: {}", src.display()),
-            );
+            stats.failed_files = 1;
+            Ok((stats, Some(format!("FALHA VERIFICAÇÃO: {}", src.display()))))
         }
         Err(e) => {
-            stats.failed_files += 1;
-            let _ = write_backup_log(
-                backup_root,
-                &format!("ERRO COPIA ({}) : {}", src.display(), e),
-            );
+            stats.failed_files = 1;
+            Ok((
+                stats,
+                Some(format!("ERRO COPIA ({}) : {}", src.display(), e)),
+            ))
         }
     }
-    Ok(())
 }
+
+/// Teto de workers de cópia: esconde latência de arquivos pequenos sem
+/// disputar seeks em HD USB rotativo.
+const MAX_COPY_WORKERS: usize = 4;
 
 /// Copia o conteúdo de `src_folder` para dentro de `dst_folder`.
 ///
@@ -363,9 +369,8 @@ pub fn copy_tree_contents(
                 continue;
             }
             if entry.file_type().is_file() {
-                let _ = fs::metadata(entry.path()); // Just check accessibility
                 stats.copied_files += 1;
-                if let Ok(meta) = fs::metadata(entry.path()) {
+                if let Ok(meta) = entry.metadata() {
                     stats.copied_bytes += meta.len();
                 }
             } else if entry.file_type().is_symlink() {
@@ -376,23 +381,88 @@ pub fn copy_tree_contents(
         return Ok(());
     }
 
-    for entry in walkdir::WalkDir::new(src_folder)
+    // `!is_dir()` (e não `is_file()`) deixa symlinks chegarem à cópia, que os
+    // conta em `failed_files` e registra o log; com `is_file()` eles eram
+    // ignorados em silêncio.
+    let files: Vec<(PathBuf, PathBuf)> = walkdir::WalkDir::new(src_folder)
         .follow_links(false)
         .into_iter()
         .filter_map(Result::ok)
-    {
-        let rel_path = relative_path(entry.path(), src_folder);
-        if is_ignored_path(&rel_path, ignored) {
-            continue;
-        }
-        // `!is_dir()` (e não `is_file()`) deixa symlinks chegarem a
-        // `copy_file_with_verification`, que os conta em `failed_files` e
-        // registra o log; com `is_file()` eles eram ignorados em silêncio.
-        if !entry.file_type().is_dir() {
-            let dst_path = dst_folder.join(&rel_path);
-            copy_file_with_verification(entry.path(), &dst_path, stats, backup_root)?;
+        .filter(|entry| !entry.file_type().is_dir())
+        .filter_map(|entry| {
+            let rel_path = relative_path(entry.path(), src_folder);
+            if is_ignored_path(&rel_path, ignored) {
+                return None;
+            }
+            Some((entry.into_path(), dst_folder.join(rel_path)))
+        })
+        .collect();
+
+    if files.is_empty() {
+        return Ok(());
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, MAX_COPY_WORKERS);
+
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let first_err: Mutex<Option<std::io::Error>> = Mutex::new(None);
+
+    let results: Vec<(BackupStats, Vec<String>)> = std::thread::scope(|scope| {
+        let (next, stop, first_err, files) = (&next, &stop, &first_err, &files);
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(move || {
+                    let mut local = BackupStats::default();
+                    let mut logs = Vec::new();
+                    let mut created_dirs = HashSet::new();
+                    while !stop.load(Ordering::Relaxed) {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((src, dst)) = files.get(i) else {
+                            break;
+                        };
+                        match copy_file_with_verification(src, dst, &mut created_dirs) {
+                            Ok((file_stats, log)) => {
+                                merge_stats(&mut local, &file_stats);
+                                if let Some(line) = log {
+                                    logs.push(line);
+                                }
+                            }
+                            Err(e) => {
+                                if let Ok(mut slot) = first_err.lock()
+                                    && slot.is_none()
+                                {
+                                    *slot = Some(e);
+                                }
+                                stop.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                    }
+                    (local, logs)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("copy worker panicked"))
+            .collect()
+    });
+
+    let mut merged = BackupStats::default();
+    for (local, logs) in results {
+        merge_stats(&mut merged, &local);
+        for line in logs {
+            let _ = write_backup_log(backup_root, &line);
         }
     }
+    if let Some(e) = first_err.into_inner().unwrap_or(None) {
+        return Err(e);
+    }
+    merge_stats(stats, &merged);
     Ok(())
 }
 
@@ -408,7 +478,7 @@ fn is_ignored_path(path: &Path, ignored: &[&str]) -> bool {
     }
 
     for component in path.components() {
-        let name = component.as_os_str().to_string_lossy().to_lowercase();
+        let name = component.as_os_str().to_string_lossy();
         if ignored.iter().any(|rule| rule.eq_ignore_ascii_case(&name)) {
             return true;
         }
@@ -417,13 +487,12 @@ fn is_ignored_path(path: &Path, ignored: &[&str]) -> bool {
     // Extensões informadas com ponto (ex.: ".tmp").
     path.extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| {
-            let dotted = format!(".{}", ext.to_lowercase());
-            ignored
-                .iter()
-                .any(|rule| rule.eq_ignore_ascii_case(&dotted))
+        .is_some_and(|ext| {
+            ignored.iter().any(|rule| {
+                rule.strip_prefix('.')
+                    .is_some_and(|r| r.eq_ignore_ascii_case(ext))
+            })
         })
-        .unwrap_or(false)
 }
 
 pub fn copy_folder_incremental(
@@ -743,17 +812,35 @@ pub fn run_full_backup(
         fs::create_dir_all(&backup_root)?;
     }
 
+    // Inventário + export do winget (rede, até 120s) roda junto com a cópia de
+    // perfil/portáteis em vez de depois.
+    let (profile_res, portable_res, programs_res) = std::thread::scope(|scope| {
+        let programs_handle = config
+            .inventory_programs
+            .then(|| scope.spawn(|| backup_installed_programs(runner, config, &backup_root)));
+
+        let profile_res = backup_user_profile(config, &backup_root);
+        let portable_res = match &profile_res {
+            Ok(_) => Some(backup_portable_programs(drive, config, &backup_root)),
+            Err(_) => None,
+        };
+        let programs_res = programs_handle.map(|h| h.join().expect("programs backup panicked"));
+        (profile_res, portable_res, programs_res)
+    });
+
     let mut combined_stats = BackupStats::default();
-    let profile_stats = backup_user_profile(config, &backup_root)?;
+    let profile_stats = profile_res?;
     merge_stats(&mut combined_stats, &profile_stats);
 
-    if config.inventory_programs {
-        let programs_stats = backup_installed_programs(runner, config, &backup_root)?;
+    if let Some(programs_res) = programs_res {
+        let programs_stats = programs_res?;
         merge_stats(&mut combined_stats, &programs_stats);
     }
 
-    let portable_stats = backup_portable_programs(drive, config, &backup_root)?;
-    merge_stats(&mut combined_stats, &portable_stats);
+    if let Some(portable_res) = portable_res {
+        let portable_stats = portable_res?;
+        merge_stats(&mut combined_stats, &portable_stats);
+    }
 
     Ok(combined_stats)
 }
@@ -848,6 +935,41 @@ mod tests {
         assert!(resolve_drive(&*runner, "D' ; rm -r", &[]).is_none());
         assert!(resolve_drive(&*runner, "0", &[]).is_none());
         assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_copy_tree_parallel_counts_and_content() {
+        let temp_dir = tempdir().expect("create temp dir");
+        let src = temp_dir.path().join("src");
+        let dst = temp_dir.path().join("dst");
+        let backup_root = temp_dir.path().join("root");
+        fs::create_dir_all(&backup_root).expect("create root");
+
+        let mut total_bytes = 0u64;
+        for i in 0..64 {
+            let dir = src.join(format!("sub{}", i % 4));
+            fs::create_dir_all(&dir).expect("create subdir");
+            let content = format!("conteudo do arquivo {i}");
+            total_bytes += content.len() as u64;
+            fs::write(dir.join(format!("f{i}.txt")), content).expect("write file");
+        }
+
+        let mut stats = BackupStats::default();
+        copy_tree_contents(&src, &dst, &mut stats, &backup_root, false, &[]).expect("copy");
+
+        assert_eq!(stats.copied_files, 64);
+        assert_eq!(stats.failed_files, 0);
+        assert_eq!(stats.copied_bytes, total_bytes);
+        assert_eq!(
+            fs::read_to_string(dst.join("sub3").join("f63.txt")).expect("read dst"),
+            "conteudo do arquivo 63"
+        );
+
+        // Recópia sem falhas: skip no Windows (preserva mtime), cópia no Linux.
+        let mut stats2 = BackupStats::default();
+        copy_tree_contents(&src, &dst, &mut stats2, &backup_root, false, &[]).expect("recopy");
+        assert_eq!(stats2.failed_files, 0);
+        assert_eq!(stats2.copied_files + stats2.skipped_unchanged, 64);
     }
 
     #[test]
