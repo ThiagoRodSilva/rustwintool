@@ -370,7 +370,7 @@ pub fn copy_tree_contents(
             }
             if entry.file_type().is_file() {
                 stats.copied_files += 1;
-                if let Ok(meta) = entry.metadata() {
+                if let Ok(meta) = fs::metadata(entry.path()) {
                     stats.copied_bytes += meta.len();
                 }
             } else if entry.file_type().is_symlink() {
